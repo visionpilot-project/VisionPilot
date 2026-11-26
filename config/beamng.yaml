@@ -6,24 +6,29 @@ simulation:
 
 perception:
   enable_cv_lane_detection: true
-  debug_cv_lane_detection: true
   enable_object_detection: false
   enable_traffic_light_detection: false
   enable_sign_detection: false
   enable_ufld: true
+  enable_lidar_processing: false
+
   object_detection_frame_skip: 6
   traffic_light_detection_frame_skip: 6
   sign_detection_frame_skip: 10
-  cv_lane_detection_frame_skip: 2
+  cv_lane_detection_frame_skip: 1
   ufld_frame_skip: 1
-  enable_lidar_processing: false
-  debug_perspective: true
+
+  debug_cv_lane_detection: true
+  debug_perspective: false
 
 vehicles:
   etk800:
     name: "etk_egovehicle"
     model: "etk800"
     license: "JULIAN"
+    color: "0 0 0 0"
+    color2: "0 0 0 0"
+    color3: "0 0 0 0"
 
   q8_andronisk:
     name: "q8_egovehicle"

@@ -17,21 +17,46 @@ control:
     slew_per_s_high: 0.6
 
     inertia_ticks: 3 # ticks to hold the last error when the lane is lost (3 x 0.167s = 0.5s)
-    inertia_decay: 0.7 # then error *= decay every tick
+    inertia_decay: 0.7 # reduce error each tick
 
-    # meters from the camera, clipped to the BEV region (3-15m at 0 kph, 5-23m at 50 kph)
+    # distance from camera within birdseye view
     lookahead_m_low: 5.0
     lookahead_m_high: 9.0
 
-  curve_speed:
-    enabled: true
-    lat_accel_max: 3.0 # m/s^2
-    min_speed_kph: 15
+  mpc:
+    horizon_steps: 12 # prediction horizon
+    wheelbase_m: 2.81 # vehicle wheelbase
+    # approximate steering and steering rate limits
+    max_steer_rad: 0.63
+    max_steer_rate_rad_s: 4.8
+    steering_lag_s: 0.1 # estimated steering response
+    # steering direction follows project convention
+    steering_sign: -1
+    accel_min: -3 # braking acceleration limit
+    accel_max: 2.0 # acceleration limit
+    max_lat_accel: 3.0 # curve acceleration limit
+    # cost on lane offset heading and speed error
+    Q: [ 5.0, 2.0, 1.0 ]
+    R: [ 0.1, 1.0 ] # control effort on acceleration and steering
+    Rd: [ 0.5, 5.0 ] # control rate effort on acceleration and steering
+    terminal_scale: 5.0 # final cost scaling
+    max_iter: 200
+    # lane fit plausibility checks
+    lane_gate:
+      max_offset_m: 1.0 # lane center offset limit
+      max_heading_rad: 0.15 # lane heading limit
+      max_offset_jump_m: 0.5 # lane offset change limit
+      max_heading_jump_rad: 0.1 # lane heading change limit
+      max_lost_frames: 1 # frames before steering stops
+      diag_offset_jump_m: 0.1 # diagnose sudden lane offset changes
+      diag_heading_jump_rad: 0.03 # diagnose sudden lane heading changes
 
-  target_speed_kph: 50
+  target_speed_kph: 70
   min_gap: 10.0
 
   speed_control_mode: cruise # options: 'manual', 'adaptive', 'cruise'
+
+  controller: mpc # options: 'mpc', 'pid'. The MPC needs speed_control_mode: cruise
 
   speed_pid:
     kp: 0.02

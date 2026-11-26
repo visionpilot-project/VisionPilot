@@ -114,14 +114,6 @@ def add_text_overlay(image, curvature_radius, deviation, deviation_ahead, avg_br
     """
 
     fontType = cv2.FONT_HERSHEY_SIMPLEX
-    
-    if deviation is None or deviation_ahead is None:
-        deviation_text = "Deviation: N/A"
-    else:
-        deviation_text = f"Deviation: {float(deviation):+.2f}m  ahead: {float(deviation_ahead):+.2f}m"
-    
-    cv2.putText(image, deviation_text, (30, 50), fontType, 0.4, (0, 0, 0), 1)
-
     if avg_brightness is not None:
         try:
             cv2.putText(image, f"Avg Brightness: {float(avg_brightness):.1f}", (30, 80), fontType, 0.4, (0, 0, 0), 1)

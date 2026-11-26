@@ -238,6 +238,7 @@ def process_frame_cv(img, speed=0, previous_steering=0, debug_display=False, per
                 'lane_center': None,
                 'vehicle_center': None,
                 'lane_width': None,
+                'center_coeffs': None,
             }
         valid = lane_metrics['deviation_ahead'] is not None
         deviation = lane_metrics['deviation']
@@ -267,7 +268,9 @@ def process_frame_cv(img, speed=0, previous_steering=0, debug_display=False, per
             **lane_metrics,
             'current_lane': current_lane_data,
             'all_lanes': all_lanes,
-            'detected_num_lanes': detected_num_lanes
+            'detected_num_lanes': detected_num_lanes,
+            # Warped binary and the fits used for the metrics, for diagnostic images only (no copy)
+            'bev_debug': {'warped': binary_warped, 'left_fit': left_fit, 'right_fit': right_fit},
         }
         
         return result, metrics

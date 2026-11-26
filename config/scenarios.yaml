@@ -28,3 +28,12 @@ maps:
       scene: "city"
       spawn_pos: [ 120.046, -140.978, 184.093 ]
       spawn_yaw: -117
+
+  autobahn:
+    display_name: "Autobahn"
+    map_path: "autobahnvawriss"
+
+    highway:
+      scene: "highway"
+      spawn_pos: [ 17029.31, 11.314, 248.944 ]
+      spawn_yaw: 90

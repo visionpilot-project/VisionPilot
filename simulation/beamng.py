@@ -1,11 +1,17 @@
 import sys
 import os
+import traceback
 import yaml
 import logging
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from utils.pid_controller import PIDController, LaneKeepingController
+from utils.mpc_controller import MPCController, lane_coeffs_plausible
+from utils.mpc_logger import MPCRunLog
+from utils.lane_diagnostics import save_lane_diagnostic
+
+MAX_DIAG_FRAMES = 300  # cap on diagnostic images per run
 
 from beamngpy import BeamNGpy, Scenario, Vehicle
 from beamngpy.sensors import Camera, Lidar, Radar, GPS, AdvancedIMU
@@ -40,7 +46,6 @@ from src.perception.traffic_light_detection.main import process_frame as tl_proc
 from src.perception.sign_detection.main import process_frame as sign_process
 from src.perception.lane_detection.main import process_frame_cv as cv_lane_process, process_frame_ufld
 from src.perception.lane_detection.cv.perspective import perspective_warp, get_src_points
-from src.control_planning.longitudinal_control.speed_limiter import curve_speed_limit
 
 from src.sensor_fusion.lidar.main import process_frame as lidar_process_frame
 from src.sensor_fusion.radar.main import process_frame as radar_process_frame
@@ -138,7 +143,10 @@ def sim_setup(map_name='west_coast_usa', scenario_type='highway', vehicle_name='
         vehicle_cfg['name'],
         model=vehicle_cfg['model'],
         licence=vehicle_cfg['license'],
-        part_config=vehicle_cfg.get('part_config', None)
+        part_config=vehicle_cfg.get('part_config', None),
+        color=vehicle_cfg.get('color'),
+        color2=vehicle_cfg.get('color2'),
+        color3=vehicle_cfg.get('color3')
     )
 
     # Spawn vehicle
@@ -406,6 +414,25 @@ def cruise_control(target_speed_kph, current_speed_kph, speed_pid, SIM_DT):
     throttle = speed_pid.update(speed_error, SIM_DT)
     return throttle
 
+def _fmt(value, spec):
+    """Format a number, or return its str when it is None (for debug prints that must not crash the loop)."""
+    if isinstance(value, (int, float, np.floating, np.integer)):
+        return format(value, spec)
+    return str(value)
+
+def accel_to_pedals(accel, mpc_cfg):
+    """
+    Map an MPC acceleration command (m/s^2) to BeamNG pedals in [0, 1].
+    Linear first guess: full throttle at accel_max, full brake at accel_min. Calibrate in sim.
+    """
+    if accel >= 0.0:
+        throttle = accel / mpc_cfg['accel_max']
+        brake = 0.0
+    else:
+        throttle = 0.0
+        brake = accel / mpc_cfg['accel_min']
+    return float(np.clip(throttle, 0.0, 1.0)), float(np.clip(brake, 0.0, 1.0))
+
 def main():
     """
     Main function to run the simulation.
@@ -479,12 +506,12 @@ def main():
     except Exception as e:
         print(f"[IMU] IMU error: {e}")
 
-    print("[Main] Setting up traffic")
-    try:
-        beamng.traffic.spawn(max_amount=3, police_ratio=0.0, extra_amount=0, parked_amount=0)
-        print("Traffic spawned: 3 vehicles")
-    except Exception as e:
-        print(f"[Main] Traffic setup error: {e}")
+    # print("[Main] Setting up traffic")
+    # try:
+    #     beamng.traffic.spawn(max_amount=3, police_ratio=0.0, extra_amount=0, parked_amount=0)
+    #     print("Traffic spawned: 3 vehicles")
+    # except Exception as e:
+    #     print(f"[Main] Traffic setup error: {e}")
 
     # Load control parameters from config
     beamng_cfg, _, _, control, perception_config = load_config()
@@ -506,8 +533,6 @@ def main():
     # Enable debug for steering PID to see terms
     lane_keeper = LaneKeepingController(control_cfg['lane_keeping'], debug=False)
     previous_steering = 0.0
-
-    curve_speed_cfg = control_cfg['curve_speed']
 
     min_gap = control_cfg['min_gap']
     set_speed_kph = control_cfg['target_speed_kph']
@@ -539,6 +564,25 @@ def main():
     # Simulation runs deterministic at deterministic_fps, beamng.control.step(10) advances 10 physics steps
     # At 60 fps 10 steps = 10/60 = 0.1667s simulation time
     SIM_DT = 10.0 / beamng_cfg['simulation']['deterministic_fps']
+
+    # Controller: 'mpc' (default) or 'pid'. The MPC handles cruise speed itself, so it needs speed_control_mode 'cruise'
+    controller_type = control_cfg.get('controller', 'mpc')
+    print(f"[Main] Controller: {controller_type}")
+    if controller_type == 'mpc':
+        if speed_control_mode != 'cruise':
+            raise ValueError(f"controller 'mpc' needs speed_control_mode 'cruise', got '{speed_control_mode}'")
+        mpc_cfg = control_cfg['mpc']
+        mpc = MPCController(mpc_cfg, SIM_DT)
+        mpc_accel = 0.0
+        mpc_u_prev = (0.0, 0.0)  # (a, delta) applied on the previous tick, rad
+        delta = 0.0
+        set_speed_mps = set_speed_kph / 3.6
+        last_center_coeffs = None
+        lane_lost_ticks = 0  # counted on detection frames
+        mpc_log = MPCRunLog()  # saved as CSV + PNG when the run ends
+        diag_saved = 0  # diagnostic BEV images saved for rejected or jumping lane fits
+    else:
+        mpc_log = None
     try:
         step_i = 0
         while True:
@@ -625,6 +669,46 @@ def main():
                         last_deviation = lane_metrics.get('deviation', last_deviation)
                         last_deviation_ahead = lane_metrics.get('deviation_ahead', last_deviation_ahead)
                         last_curvature_radius = lane_metrics.get('curvature_radius', last_curvature_radius)
+
+                    # Gate the lane fit before the MPC sees it
+                    new_coeffs = lane_metrics.get('center_coeffs')
+                    diag_kind = None
+                    diag_reason = ''
+                    if new_coeffs is not None and controller_type == 'mpc':
+                        gate_cfg = mpc_cfg['lane_gate']
+                        accepted, reason = lane_coeffs_plausible(new_coeffs, last_center_coeffs, gate_cfg)
+                        if not accepted:
+                            print(f"[MPC] lane fit rejected: {reason}")
+                            new_coeffs = None
+                            diag_kind, diag_reason = 'rejected', reason
+                        elif last_center_coeffs is not None:
+                            d0 = new_coeffs[0] - last_center_coeffs[0]
+                            d1 = new_coeffs[1] - last_center_coeffs[1]
+                            if abs(d0) > gate_cfg['diag_offset_jump_m'] or abs(d1) > gate_cfg['diag_heading_jump_rad']:
+                                diag_kind, diag_reason = 'jump', f"jump d0={d0:+.3f} m, d1={d1:+.3f} rad"
+
+                    if diag_kind is not None and mpc_log is not None and lane_metrics.get('bev_debug') is not None and diag_saved < MAX_DIAG_FRAMES:
+                        current_lane = lane_metrics.get('current_lane') or {}
+                        raw = lane_metrics.get('center_coeffs')
+                        save_lane_diagnostic(
+                            os.path.join(mpc_log.out_dir, 'diagnostics'),
+                            f"frame_{frame_count:05d}_{diag_kind}.png",
+                            lane_metrics['bev_debug'],
+                            [
+                                f"frame {frame_count}  t={frame_count * SIM_DT:.2f}s  v={speed_kph:.1f} kph",
+                                f"{diag_kind}: {diag_reason}",
+                                f"lane {current_lane.get('lane_class', '?')} ID {current_lane.get('lane_id', '?')}",
+                                f"raw c0={_fmt(raw[0] if raw else None, '+.3f')} c1={_fmt(raw[1] if raw else None, '+.3f')}",
+                                f"lane width (geometry) {_fmt(lane_metrics.get('lane_width_geom_m'), '.2f')} m",
+                            ],
+                        )
+                        diag_saved += 1
+
+                    if new_coeffs is not None:
+                        last_center_coeffs = new_coeffs
+                        lane_lost_ticks = 0
+                    else:
+                        lane_lost_ticks += 1
                 else:
                     cv_result_image = None
                     lane_metrics = {'valid': False}
@@ -653,19 +737,36 @@ def main():
                     if deviation is None:
                         print(f"[MAIN] Lane not valid: {lane_metrics.get('error', 'metrics rejected')}")
                     elif current_lane:
-                        print(f"[MAIN] Tracking: lane={current_lane.get('lane_class', '?')} (ID:{current_lane.get('lane_id', '?')}), pos_in_lane={current_lane.get('position_in_lane', 0):.2f}, deviation={deviation:.3f}m, dev_ahead={deviation_ahead:.3f}m @ {lane_metrics['lookahead_m']:.1f}m, R={curvature_radius:.0f}m")
+                        print(f"[MAIN] Tracking: lane={current_lane.get('lane_class', '?')} (ID:{current_lane.get('lane_id', '?')}), pos_in_lane={_fmt(current_lane.get('position_in_lane'), '.2f')}, deviation={_fmt(deviation, '.3f')}m, dev_ahead={_fmt(deviation_ahead, '.3f')}m @ {_fmt(lane_metrics.get('lookahead_m'), '.1f')}m, R={_fmt(curvature_radius, '.0f')}m")
                     else:
-                        print(f"[MAIN] No lane tracked, deviation={deviation:.3f}m, dev_ahead={deviation_ahead:.3f}m")
-            
+                        print(f"[MAIN] No lane tracked, deviation={_fmt(deviation, '.3f')}m, dev_ahead={_fmt(deviation_ahead, '.3f')}m")
+
             except Exception as agg_e:
                 print(f"[Main] Local perception error: {agg_e}")
+                traceback.print_exc()
                 continue
 
-            steering = lane_keeper.update(deviation_ahead, speed_kph, SIM_DT)
-
-            # Slow down before curves
-            if curve_speed_cfg['enabled']:
-                target_speed_kph = curve_speed_limit(set_speed_kph, curvature_radius, curve_speed_cfg['lat_accel_max'], curve_speed_cfg['min_speed_kph'])
+            mpc_solve_ms = np.nan
+            mpc_success = np.nan
+            if controller_type == 'mpc':
+                if last_center_coeffs is not None and lane_lost_ticks <= mpc_cfg['lane_gate']['max_lost_frames']:
+                    mpc_result = mpc.update(last_center_coeffs, speed_mps, set_speed_mps, u_prev=mpc_u_prev)
+                    mpc_accel = mpc_result['a']
+                    delta = mpc_result['delta']
+                    mpc_u_prev = (mpc_accel, delta)
+                    mpc_solve_ms = mpc_result['solve_time'] * 1000.0
+                    mpc_success = float(mpc_result['success'])
+                    # rad -> normalized BeamNG steering
+                    steering = float(np.clip(mpc_cfg['steering_sign'] * delta / mpc_cfg['max_steer_rad'], -1.0, 1.0))
+                else:
+                    # Lane lost for too long: stop steering, coast, and restart the solver warm start
+                    mpc.reset()
+                    mpc_accel = 0.0
+                    mpc_u_prev = (0.0, 0.0)
+                    steering = 0.0
+                    delta = 0.0
+            else:
+                steering = lane_keeper.update(deviation_ahead, speed_kph, SIM_DT)
 
             throttle = 0.0
             brake = 0.0
@@ -706,8 +807,11 @@ def main():
 
             elif speed_control_mode == 'cruise':
                 # Normal cruise control (no adaptive features)
-                throttle = cruise_control(target_speed_kph, speed_kph, speed_pid, SIM_DT)
-                brake = 0.0
+                if controller_type == 'mpc':
+                    throttle, brake = accel_to_pedals(mpc_accel, mpc_cfg)
+                else:
+                    throttle = cruise_control(target_speed_kph, speed_kph, speed_pid, SIM_DT)
+                    brake = 0.0
 
             elif speed_control_mode == 'none':
                 # No automatic speed control manual throttle
@@ -717,7 +821,8 @@ def main():
             # Limit throttle based on steering angle to prevent spinning out
             if speed_control_mode == 'none':
                 throttle = 0.0
-            else:
+            elif controller_type == 'pid':
+                # The MPC already limits lateral acceleration, so this cap only applies to the PID
                 throttle *= (1.0 - 0.3 * abs(steering))
                 throttle = float(np.clip(throttle, 0.0, 0.3))
             
@@ -730,6 +835,19 @@ def main():
             except Exception as e:
                 print(f"[Main] Error sending control to vehicle: {e}")
 
+            if mpc_log is not None:
+                mpc_log.add(
+                    t=frame_count * SIM_DT, v=speed_mps, v_ref=set_speed_mps, lane_lost_ticks=lane_lost_ticks,
+                    c0=last_center_coeffs[0] if last_center_coeffs is not None else None,
+                    c1=last_center_coeffs[1] if last_center_coeffs is not None else None,
+                    c2=last_center_coeffs[2] if last_center_coeffs is not None else None,
+                    c3=last_center_coeffs[3] if last_center_coeffs is not None else None,
+                    dev_bottom=deviation, dev_ahead=deviation_ahead,
+                    lane_width_geom=lane_metrics.get('lane_width_geom_m'),
+                    a=mpc_accel, delta=delta, steer=steering, throttle=throttle, brake=brake,
+                    solve_ms=mpc_solve_ms, success=mpc_success,
+                )
+
             previous_steering = steering
 
             # Display CV lane detection window
@@ -739,14 +857,15 @@ def main():
                 cv2.imshow('CV Lane Detection', cv_disp)
 
 
-            # Draw and show Combined object detections window
-            try:
-                img_bgr_for_obj = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
-                combined_img = draw_combined_detections(img_bgr_for_obj, sign_detections, object_detections, traffic_light_detections)
-                combined_disp = cv2.resize(combined_img, (0, 0), fx=0.5, fy=0.5)
-                cv2.imshow('Object Detections', combined_disp)
-            except Exception as draw_e:
-                print(f"[Object Detection] Error drawing detections: {draw_e}")
+            # Draw and show Combined object detections window, only when a detector is enabled
+            if enable_obj_det or enable_tl_det or enable_sign_det:
+                try:
+                    img_bgr_for_obj = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+                    combined_img = draw_combined_detections(img_bgr_for_obj, sign_detections, object_detections, traffic_light_detections)
+                    combined_disp = cv2.resize(combined_img, (0, 0), fx=0.5, fy=0.5)
+                    cv2.imshow('Object Detections', combined_disp)
+                except Exception as draw_e:
+                    print(f"[Object Detection] Error drawing detections: {draw_e}")
             
             # Calculate vehicle yaw from direction
             car_yaw = np.arctan2(-direction[1], -direction[0])
@@ -899,6 +1018,8 @@ def main():
     except Exception as e:
         print(f"[Main] Error: {e}")
     finally:
+        if mpc_log is not None:
+            mpc_log.save()
         cv2.destroyAllWindows()
         # if 'perception_client' in locals():
         #     perception_client.shutdown()

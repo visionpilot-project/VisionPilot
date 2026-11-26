@@ -16,3 +16,4 @@ foxglove-sdk
 addict
 open3d
 ultralytics>=8.0.28
+casadi==3.7.2

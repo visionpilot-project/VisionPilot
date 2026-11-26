@@ -25,6 +25,8 @@ beamng_sim/debug_output_old/
 beamng_sim/object/object_detection.ipynb
 src/perception/lane_detection/ufld/demo.py
 
+logs/
+
 local_media/
 
 training/
@@ -32,3 +34,8 @@ training/
 # For now
 docker/
 services/
+scripts/build.sh
+scripts/start_services.sh
+src/communication/
+src/mapping/
+tests/
