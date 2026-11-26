@@ -46,7 +46,7 @@ def color_threshold(image, avg_brightness=None):
         avg_recent = np.mean(color_threshold.brightness_history)
         variance = np.var(color_threshold.brightness_history) if len(color_threshold.brightness_history) > 1 else 0
         
-        print(f"[Thresholding] Avg brightness: {avg_brightness:.1f}, Recent avg: {avg_recent:.1f}, Variance: {variance:.1f}")
+        #print(f"[Thresholding] Avg brightness: {avg_brightness:.1f}, Recent avg: {avg_recent:.1f}, Variance: {variance:.1f}")
         
         if avg_recent > BRIGHT_THRESHOLD:
             w_s_max = 30
@@ -103,8 +103,8 @@ def majority_vote(binaries, n_vote):
     binaries = [b.astype(np.uint8) for b in binaries]
     stacked = np.stack(binaries, axis=-1)
     sum_binary = np.sum(stacked, axis=-1)
-    print(f"[Thresholding] Majority vote feature sums: {[np.sum(b) for b in binaries]}")
-    print(f"[Thresholding] Voting threshold: {n_vote} out of {len(binaries)} features")
+    #print(f"[Thresholding] Majority vote feature sums: {[np.sum(b) for b in binaries]}")
+    #print(f"[Thresholding] Voting threshold: {n_vote} out of {len(binaries)} features")
     vote_binary = np.zeros_like(sum_binary)
     vote_binary[sum_binary >= n_vote] = 1
     return vote_binary.astype(np.uint8)
@@ -157,28 +157,29 @@ def adaptive_majority_vote(image, avg_brightness, ufld_mask=None):
 
     if include_b_channel:
         features.append(b_binary)
-        print(f"[Thresholding] Including LAB B: {b_pixel_count} pixels (>= {B_PIXEL_THRESHOLD} threshold)")
+        #print(f"[Thresholding] Including LAB B: {b_pixel_count} pixels (>= {B_PIXEL_THRESHOLD} threshold)")
     else:
-        print(f"[Thresholding] Excluding LAB B: {b_pixel_count} pixels (< {B_PIXEL_THRESHOLD} threshold)")
+        pass
+        #print(f"[Thresholding] Excluding LAB B: {b_pixel_count} pixels (< {B_PIXEL_THRESHOLD} threshold)")
 
     if ufld_mask is not None and ufld_mask.size > 0:
         ufld_binary = (ufld_mask > 0).astype(np.uint8)
         features.append(ufld_binary)
-        print(f"[Thresholding] Including UFLD: {np.sum(ufld_binary)} pixels")
+        #print(f"[Thresholding] Including UFLD: {np.sum(ufld_binary)} pixels")
 
     n_features = len(features)
     n_vote = 2
 
     result = majority_vote(features, n_vote)
 
-    print(f"[Thresholding] Final combined pixels: {np.sum(result)}")
+    #print(f"[Thresholding] Final combined pixels: {np.sum(result)}")
     feature_names = ["HSV", "L"]
     if include_b_channel:
         feature_names.append("B")
     if ufld_mask is not None and ufld_mask.size > 0:
         feature_names.append("UFLD")
     feature_sums = [np.sum(f) for f in features]
-    print(f"  Feature votes: {dict(zip(feature_names, feature_sums))}")
+    #print(f"  Feature votes: {dict(zip(feature_names, feature_sums))}")
     return result
 
 
