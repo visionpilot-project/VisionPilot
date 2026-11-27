@@ -6,8 +6,8 @@ import logging
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from utils.pid_controller import PIDController, LaneKeepingController
-from utils.mpc_controller import MPCController, lane_coeffs_plausible
+from control_planning.lateral_control.pid_controller import PIDController, LaneKeepingController
+from control_planning.lateral_control.mpc_controller import MPCController, lane_coeffs_plausible
 from utils.mpc_logger import MPCRunLog
 from utils.lane_diagnostics import save_lane_diagnostic
 

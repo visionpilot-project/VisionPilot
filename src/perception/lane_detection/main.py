@@ -5,7 +5,7 @@ from src.perception.lane_detection.cv.thresholding import apply_thresholds_with_
 from src.perception.lane_detection.cv.perspective import debug_perspective_live, get_src_points, perspective_warp
 from src.perception.lane_detection.cv.lane_finder import get_histogram, detect_lane_type, fill_dashed_lane_gaps
 from src.perception.lane_detection.metrics import calculate_curvature_and_deviation
-from src.perception.lane_detection.visualization import draw_multiple_lanes_overlay, add_text_overlay
+from src.perception.lane_detection.visualization import draw_multiple_lanes_overlay
 
 from src.perception.lane_detection.cv.multi_lane.multi_lane_finder import detect_multiple_lanes
 from src.perception.lane_detection.cv.multi_lane.lane_selector import get_current_lane
@@ -249,8 +249,6 @@ def process_frame_cv(img, speed=0, previous_steering=0, debug_display=False, per
             print(f"[METRICS] dev={deviation:.4f}m, dev_ahead={deviation_ahead:.4f}m @ {lane_metrics['lookahead_m']:.1f}m")
             print(f"[METRICS] lane_center={lane_metrics['lane_center']:.1f}px, vehicle_center={lane_metrics['vehicle_center']:.1f}px, lane_width={lane_metrics['lane_width']:.1f}px")
             print(f"[METRICS] curvature radius={curvature_radius:.1f}m")
-
-        result = add_text_overlay(result, curvature_radius, deviation, deviation_ahead, avg_brightness, speed)
 
         if debug_display:
             debug_y = 150

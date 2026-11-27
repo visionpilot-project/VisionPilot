@@ -98,40 +98,6 @@ def draw_multiple_lanes_overlay(original_image, warped_image, Minv, lanes, all_l
         traceback.print_exc()
         return original_image
 
-
-def add_text_overlay(image, curvature_radius, deviation, deviation_ahead, avg_brightness, speed):
-    """
-    Add text overlay with lane deviation, curvature radius and average brightness.
-    Args:
-        image: Image to add text overlay on
-        curvature_radius: Lane curvature radius at the lookahead distance in meters
-        deviation: Vehicle deviation from lane center in meters
-        deviation_ahead: Vehicle deviation from lane center at the lookahead distance in meters
-        avg_brightness: Average brightness of the image
-        speed: Vehicle speed in km/h
-    Returns:
-        Image with text overlay
-    """
-
-    fontType = cv2.FONT_HERSHEY_SIMPLEX
-    if avg_brightness is not None:
-        try:
-            cv2.putText(image, f"Avg Brightness: {float(avg_brightness):.1f}", (30, 80), fontType, 0.4, (0, 0, 0), 1)
-        except (TypeError, ValueError):
-            cv2.putText(image, "Avg Brightness: ERROR", (30, 80), fontType, 0.4, (0, 0, 0), 1)
-    else:
-        cv2.putText(image, "Avg Brightness: N/A", (30, 80), fontType, 0.4, (0, 0, 0), 1)
-
-    if curvature_radius is None:
-        curvature_text = "Curvature: N/A"
-    elif curvature_radius > 2000:
-        curvature_text = "Curvature: straight"
-    else:
-        curvature_text = f"Curvature: R {float(curvature_radius):.0f}m"
-    cv2.putText(image, curvature_text, (30, 110), fontType, 0.4, (0, 0, 0), 1)
-
-    return image
-
 def create_mask_overlay(img, mask, alpha=0.4, color=(0, 255, 0)):
     """
     Create an overlay of a binary mask on the original image.

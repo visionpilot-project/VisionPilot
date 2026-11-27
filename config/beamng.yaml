@@ -16,7 +16,7 @@ perception:
   traffic_light_detection_frame_skip: 6
   sign_detection_frame_skip: 10
   cv_lane_detection_frame_skip: 1
-  ufld_frame_skip: 1
+  ufld_frame_skip: 2
 
   debug_cv_lane_detection: true
   debug_perspective: false

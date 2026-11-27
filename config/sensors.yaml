@@ -102,49 +102,6 @@ etk800:
     half_angle_deg: 30
     is_visualised: false
 
-  gps_front:
-    name: "gps_front"
-    enabled: true
-    gfx_update_time: 0.0
-    physics_update_time: 0.05
-    pos: [ -0.006261, -2.187, 0.3567 ]
-    ref_lat: 51.5074 # Berlin coordinates (example)
-    ref_lon: 13.1856
-    is_send_immediately: false
-    is_snapping_desired: false
-    is_force_inside_triangle: false
-    is_dir_world_space: false
-    is_visualised: false
-
-  gps_rear:
-    name: "gps_rear"
-    enabled: true
-    gfx_update_time: 0.0
-    physics_update_time: 0.05
-    pos: [ -0.003197, 2.382, 0.3765 ]
-    ref_lat: 51.5074 # Berlin coordinates (example)
-    ref_lon: 13.1856
-    is_send_immediately: false
-    is_snapping_desired: false
-    is_force_inside_triangle: false
-    is_dir_world_space: false
-    is_visualised: false
-
-  imu_1:
-    name: "imu_1"
-    enabled: true
-    gfx_update_time: 0.0
-    physics_update_time: 0.01
-    pos: [ -0.006876, 0.03767, 0.5556 ]
-    smoother_strength: 1.0
-    is_send_immediately: false
-    is_using_gravity: false
-    is_allow_wheel_nodes: false
-    is_snapping_desired: false
-    is_force_inside_triangle: false
-    is_dir_world_space: false
-    is_visualised: false
-
   powertrain_info:
     name: "powertrain_info"
     enabled: true
@@ -242,51 +199,6 @@ q8_andronisk:
     azimuth_bins: 32
     vel_bins: 16
     half_angle_deg: 30
-
-  gps_front:
-    name: "gps_front"
-    enabled: true
-    gfx_update_time: 0.0
-    physics_update_time: 0.05
-    pos: [ -0.006261, -2.187, 0.3567 ]
-    ref_lat: 51.5074 # Berlin coordinates (example)
-    ref_lon: 13.1856
-    is_send_immediately: false
-    is_visualised: false
-    is_snapping_desired: false
-    is_force_inside_triangle: false
-    is_dir_world_space: false
-
-  gps_rear:
-    name: "gps_rear"
-    enabled: true
-    gfx_update_time: 0.0
-    physics_update_time: 0.05
-    pos: [ -0.003197, 2.382, 0.3765 ]
-    ref_lat: 51.5074 # Berlin coordinates (example)
-    ref_lon: 13.1856
-    is_send_immediately: false
-    is_visualised: false
-    is_snapping_desired: false
-    is_force_inside_triangle: false
-    is_dir_world_space: false
-
-  imu_1:
-    name: "imu_1"
-    enabled: true
-    gfx_update_time: 0.01
-    physics_update_time: 0.01
-    pos: [ 0, -0.03256, 0.4972 ]
-    dir: [ 0, -1, 0 ]
-    up: [ 0, 0, 1 ]
-    smoother_strength: 1.0
-    is_send_immediately: false
-    is_using_gravity: false
-    is_allow_wheel_nodes: true
-    is_visualised: false
-    is_snapping_desired: false
-    is_force_inside_triangle: false
-    is_dir_world_space: false
 
   powertrain_info:
     name: "powertrain_info"

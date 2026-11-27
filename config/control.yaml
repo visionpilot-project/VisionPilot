@@ -51,7 +51,7 @@ control:
       diag_offset_jump_m: 0.1 # diagnose sudden lane offset changes
       diag_heading_jump_rad: 0.03 # diagnose sudden lane heading changes
 
-  target_speed_kph: 70
+  target_speed_kph: 45
   min_gap: 10.0
 
   speed_control_mode: cruise # options: 'manual', 'adaptive', 'cruise'
