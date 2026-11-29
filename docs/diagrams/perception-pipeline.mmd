@@ -1,0 +1,51 @@
+flowchart LR
+    classDef input fill:#f1f5f9,stroke:#3b82f6,stroke-width:1.5px,color:#0f172a
+    classDef dl fill:#eff6ff,stroke:#60a5fa,stroke-width:1.2px,color:#0f172a
+    classDef cv fill:#ecfdf5,stroke:#10b981,stroke-width:1.2px,color:#0f172a
+    classDef gate fill:#f8fafc,stroke:#94a3b8,stroke-width:1.2px,color:#334155
+    classDef out fill:#f1f5f9,stroke:#64748b,stroke-width:1.2px,color:#1e293b
+
+    CAM["Front Camera Frame<br/>RGB / BGR (camera.poll)"]:::input
+
+    subgraph LANE_PIPE["Hybrid Multi-Lane Pipeline (src/perception/lane_detection)"]
+        direction TB
+        UFLD["UFLDv2 (ResNet-18)<br/>ufld_culane_res18.pth<br/>(Cached Mask from Prev Tick)"]:::dl
+        THRESH["Thresholding + Voting<br/>apply_thresholds_with_voting<br/>(CV + UFLD Mask)"]:::cv
+        BEV["Dynamic ROI & BEV Warp<br/>get_src_points(speed, steer)<br/>perspective_warp"]:::cv
+        DASH["Dashed Gap Fill<br/>detect_lane_type + fill_dashed_lane_gaps"]:::cv
+        SLIDE["Multi-Lane Sliding Window<br/>detect_multiple_lanes (3 → 1 fallback)<br/>+ get_current_lane"]:::cv
+        METRICS["Curve & Offset Metrics<br/>center_coeffs (c0..c3)<br/>deviation, curvature_radius"]:::cv
+        GATE["Plausibility Gate (MPC)<br/>lane_coeffs_plausible<br/>Reject / Jump Diagnostics"]:::gate
+
+        UFLD -->|"ufld_mask"| THRESH
+        THRESH --> BEV --> DASH --> SLIDE --> METRICS --> GATE
+    end
+
+    subgraph OBJ_PIPE["Object Detection"]
+        YOLO_OBJ["YOLOv8 / YOLO<br/>object_detection.pt<br/>conf ≥ 0.40"]:::dl
+    end
+
+    subgraph TL_PIPE["Traffic Light (Single-Stage)"]
+        YOLO_TL["YOLO Detect + Classify<br/>traffic_light_detection.pt<br/>conf ≥ 0.20"]:::dl
+    end
+
+    subgraph SIGN_PIPE["Traffic Sign (Two-Stage)"]
+        direction LR
+        YOLO_SIGN["Stage 1: YOLO Detect<br/>traffic_sign_detection.pt<br/>conf ≥ 0.45"]:::dl
+        CNN_SIGN["Stage 2: Keras CNN<br/>traffic_sign_classification.h5<br/>Crop ROI → Sign Class"]:::dl
+        YOLO_SIGN -->|"Cropped Sign BBox"| CNN_SIGN
+    end
+
+    OUT_LANE["Lane State → MPC / PID"]:::out
+    OUT_DET["Combined Detections<br/>OpenCV Overlay / Future Planner"]:::out
+
+    CAM --> UFLD
+    CAM --> THRESH
+    CAM --> YOLO_OBJ
+    CAM --> YOLO_TL
+    CAM --> YOLO_SIGN
+
+    GATE --> OUT_LANE
+    YOLO_OBJ --> OUT_DET
+    YOLO_TL --> OUT_DET
+    CNN_SIGN --> OUT_DET

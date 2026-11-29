@@ -1,0 +1,38 @@
+flowchart TB
+    classDef step fill:#f1f5f9,stroke:#3b82f6,stroke-width:1.4px,color:#0f172a
+    classDef proc fill:#eff6ff,stroke:#60a5fa,stroke-width:1.2px,color:#0f172a
+    classDef state fill:#ecfdf5,stroke:#10b981,stroke-width:1.2px,color:#0f172a
+    classDef warn fill:#f8fafc,stroke:#64748b,stroke-width:1.2px,color:#1e293b
+    classDef standby fill:#f8fafc,stroke:#cbd5e1,stroke-width:1px,stroke-dasharray: 3 3,color:#64748b
+
+    S1["1. Step Simulation<br/>beamng.control.step(10)"]:::step
+    S2["2. Poll Sensors & Vehicle State<br/>Camera RGB · Vehicle Speed & Pose<br/>Front & Rear Radars · LiDAR (optional)"]:::step
+
+    S3["3. Sequential Perception (Frame-Skip Gated)<br/>Object / TL / Sign YOLO → Detections<br/>CV Lane (uses cached ufld_mask) → Lane Metrics<br/>UFLDv2 → Refreshes ufld_mask for Next Tick"]:::proc
+
+    CACHE[("Tick State Cache<br/>last_center_coeffs · lane_lost_ticks<br/>last_deviation · last_ufld_mask")]:::state
+
+    subgraph S4["4. Control Arbitration"]
+        direction LR
+        LAT["Lateral Control<br/>MPC (delta, accel) if lane valid<br/>else Coast/Reset · PID (legacy)"]:::proc
+        LON["Longitudinal Control<br/>Adaptive: Radar Front TTC → AEB Brake / Warn<br/>Cruise: accel_to_pedals (MPC) or Speed PID"]:::warn
+    end
+
+    S5["5. Vehicle Actuation<br/>vehicle.control(throttle, brake, steering)"]:::step
+
+    subgraph S6["6. Post-Step Outputs & Telemetry"]
+        direction LR
+        LOG["MPCRunLog + Diagnostics<br/>CSV, Summary Plots, BEV PNGs"]:::proc
+        UI["OpenCV Windows<br/>CV Lanes + Combined Detections"]:::proc
+        BSD["Rear Radar BSD<br/>Left / Right Blind-Spot Warnings"]:::proc
+        FG["Foxglove Bridge (Standby)<br/>Image, Control, Pose over WebSocket"]:::standby
+    end
+
+    S1 --> S2 --> S3
+    S3 <--> CACHE
+    CACHE --> LAT
+    S2 --> LON
+    LAT --> S5
+    LON --> S5
+    S5 --> S6
+    S6 -.->|"Next Control Tick"| S1

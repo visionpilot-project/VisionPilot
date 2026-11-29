@@ -1,0 +1,64 @@
+%%{init: {'flowchart': {'curve': 'stepAfter', 'nodeSpacing': 25, 'rankSpacing': 35}}}%%
+flowchart TD
+    classDef sim fill:#f1f5f9,stroke:#000000,stroke-width:1.5px,color:#0f172a
+    classDef core fill:#ecfdf5,stroke:#000000,stroke-width:1.5px,color:#0f172a
+    classDef active fill:#eff6ff,stroke:#000000,stroke-width:1.2px,color:#0f172a
+    classDef legacy fill:#f8fafc,stroke:#000000,stroke-width:1.2px,stroke-dasharray: 4 3,color:#334155
+    classDef planned fill:#f8fafc,stroke:#000000,stroke-width:1px,stroke-dasharray: 3 3,color:#475569
+    classDef cfg fill:#f1f5f9,stroke:#000000,stroke-width:1px,color:#0f172a
+
+    CFG["YAML Configs<br/>config/*.yaml<br/>(beamng, sensors, perception, control, scenarios)"]:::cfg
+
+    subgraph SIM["Simulation Environment (BeamNG.tech)"]
+        direction LR
+        BNG["BeamNGpy Engine<br/>Scenario & Vehicle Physics"]:::sim
+        SENS["Sensors<br/>Camera (Front) · Radar (Front + Rear L/R)<br/>LiDAR · GPS · IMU"]:::sim
+    end
+
+    ORCH["Central Orchestrator<br/>simulation/beamng.py<br/>Sequential Loop · Model Loader · Frame-Skip"]:::core
+
+    subgraph PERC["Perception (src/perception)"]
+        direction TB
+        LANE["Lane Detection<br/>Hybrid UFLDv2 + CV BEV<br/>Multi-Lane + Plausibility Gate"]:::active
+        OBJ["Object Detection<br/>YOLO (Vehicles / Pedestrians)"]:::active
+        TL["Traffic Light Detection<br/>Single-Stage YOLO"]:::active
+        SIGN["Traffic Sign Pipeline<br/>YOLO Detect → Keras .h5 Classify"]:::active
+    end
+
+    subgraph FUSION["Sensor Fusion (src/sensor_fusion)"]
+        direction TB
+        RADAR["Radar Processing<br/>Front TTC (AEB/ACC) · Rear L/R (BSD)"]:::active
+        LIDAR["LiDAR Processing<br/>Point Cloud / Boundaries (Experimental)"]:::legacy
+        ULTRA["Ultrasonic Processing<br/>Reserved for Parking"]:::planned
+    end
+
+    subgraph CTRL["Control & Planning (src/control_planning)"]
+        direction TB
+        MPC["MPC Controller (Primary)<br/>Lateral δ + Longitudinal a"]:::active
+        PID["PID + LaneKeeper (Legacy)<br/>Selectable Fallback"]:::legacy
+        AEB["AEB / Cruise Arbitration<br/>TTC Override & Pedal Mapping"]:::active
+    end
+
+    subgraph OBS["Telemetry & Visualization"]
+        direction TB
+        LOG["MPC Run Logger & Diagnostics<br/>CSV · Plots · Rejected BEV Frames"]:::active
+        CVWIN["OpenCV Debug Windows<br/>Lanes & Combined Detections"]:::active
+        FG["Foxglove Bridge (Standby)<br/>WebSocket 3D / Telemetry Dashboard"]:::legacy
+    end
+
+    DOCKER["perception_client.py<br/>Docker Microservices Aggregator (Set Aside)"]:::planned
+
+    CFG --> ORCH
+    BNG <-->|"Vehicle Actuators & State"| ORCH
+    SENS -->|"Raw Sensor Polls"| ORCH
+
+    ORCH --> PERC
+    ORCH --> FUSION
+    PERC --> CTRL
+    FUSION --> CTRL
+    CTRL -->|"throttle, brake, steering"| ORCH
+
+    ORCH --> LOG
+    ORCH --> CVWIN
+    ORCH -.->|"Optional / Standby"| FG
+    ORCH -.->|"Future Offload"| DOCKER

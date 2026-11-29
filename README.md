@@ -18,11 +18,13 @@ A modular Python project for autonomous driving research and prototyping, fully 
 - **Multi-Class Object Detection**: Vehicles, pedestrians, cyclists and more
 - **Multi-Sensor Fusion**: Camera, Lidar, Radar
 <!-- - **Microservices Architecture**: Containerized multi-model inference (Docker), orchestrated via central aggregator -->
-- **Real-Time Control**: PID steering, cruise control (CC), automatic emergency braking (AEB)
+- **Real-Time Control**: MPC steering, cruise control (CC), automatic emergency braking (AEB)
 - **Visualization**: Real-time monitoring with Foxglove WebSocket + multiple CV windows
 - **Configuration System**: YAML-based modular settings
   
 > **Looking Ahead**: While VisionPilot currently runs on BeamNG.tech, integration with the **CARLA Simulator** is planned on our roadmap. If you are interested in helping build the CARLA bridge, PRs are welcome and much appreciated!
+
+> **Architecture & Design**: For a deep dive into how the system, perception pipeline, MPC control, and data flow fit together, see [docs/architecture.md](docs/architecture.md).
   
 ## Table of Contents
 
@@ -427,6 +429,9 @@ Extract individual results + visualize
 - [ ] Performance Benchmarks
 - [ ] 💤 Documentation
 - [x] First release with pre-trained models
+- [x] Architecture Documentation (docs/architecture.md)
+- [x] Known Limitations Documentation (docs/known_limitations.md)
+- [x] Diagrams
 
 
 ## Note on Installation
@@ -435,11 +440,7 @@ Extract individual results + visualize
 
 ## Known Limitations
 
-- **Simulator Support**: Currently only validated in BeamNG.tech. CARLA simulator integration is planned, but not yet implemented.
-- **Tunnel/Low-Light Scenarios**: Camera perception fails below certain lighting thresholds
-- **Multi-Camera Support**: Single front-facing camera only (future roadmap)
-- **PID Controller Tuning**: May oscillate on tight curves
-- **Real-World Testing**: Only validated in simulation (BeamNG.tech), for now...
+For a detailed engineering breakdown of current constraints and bottlenecks, see [docs/engineering/known-limitations.md](docs/engineering/known-limitations.md).
 
 ## Credits
 
