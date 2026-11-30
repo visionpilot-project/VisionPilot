@@ -17,8 +17,7 @@ A modular Python project for autonomous driving research and prototyping, fully 
 - **Traffic Lights**: Classification & Detection
 - **Multi-Class Object Detection**: Vehicles, pedestrians, cyclists and more
 - **Multi-Sensor Fusion**: Camera, Lidar, Radar
-<!-- - **Microservices Architecture**: Containerized multi-model inference (Docker), orchestrated via central aggregator -->
-- **Real-Time Control**: MPC steering, cruise control (CC), automatic emergency braking (AEB)
+- **Real-Time Control**: MPC steering, Adaptive Cruise Control (ACC), Automatic Emergency Braking (AEB)
 - **Visualization**: Real-time monitoring with Foxglove WebSocket + multiple CV windows
 - **Configuration System**: YAML-based modular settings
   
@@ -43,7 +42,6 @@ A modular Python project for autonomous driving research and prototyping, fully 
     - [Ultra-Fast Lane Detection (UFLD)](#ultra-fast-lane-detection-ufld)
     - [Foxglove Visualization](#foxglove-visualization)
   - [Sensor Suite](#sensor-suite)
-  <!-- - [Microservices Architecture](#microservices-architecture) -->
   - [Roadmap](#roadmap)
   - [Note on Installation](#note-on-installation)
   - [Known Limitations](#known-limitations)
@@ -371,7 +369,7 @@ Extract individual results + visualize
   - [x] ⭐ Model Predictive Control (MPC) for more advanced control strategies
 
 - [ ] Safety & Driving Assist
-  - [ ] Adaptive Cruise Control (ACC)
+  - [x] Adaptive Cruise Control (ACC)
     - [x] Cruise Control (CC)
   - [x] Automatic Emergency Braking (AEB)
   - [ ] 🔥 Blind Spot Monitoring (BSD)

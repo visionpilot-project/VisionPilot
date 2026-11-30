@@ -781,24 +781,31 @@ def main():
                     closest_velocity = radar_result.get('closest_velocity', float('inf'))
 
                     if ttc <= 1.0:
-                        # full breaking
+                        # full braking
                         print(f"[AEB] EMERGENCY BRAKING: TTC {ttc:.2f}s, Distance {closest_distance:.2f}m")
                         throttle = 0.0
                         brake = 1.0
                     elif ttc <= 3.0:
-                        # medium breaking
+                        # medium braking
                         print(f"[AEB] MEDIUM BRAKING: TTC {ttc:.2f}s, Distance {closest_distance:.2f}m")
                         throttle = 0.0
                         brake = 0.3
-                    elif ttc < float('inf'):
-                        # Reduce throttle
-                        print(f"[AEB] WARNING: TTC {ttc:.2f}s, Distance {closest_distance:.2f}m")
-                        throttle = cruise_control(target_speed_kph, speed_kph, speed_pid, SIM_DT) * 0.5
+                    elif closest_distance < 60.0:
+                        # ACC maintain time-gap behind lead vehicle
+                        desired_gap = 5.0 + 1.5 * speed_mps # 5m + 1.5s * speed
+                        gap_error = closest_distance - desired_gap
+                        lead_speed_kph = max(0.0, speed_kph + closest_velocity * 3.6)
+                        acc_target_kph = min(target_speed_kph, max(0.0, lead_speed_kph + 1.5 * gap_error))
+                        print(f"[ACC] Following: Dist {closest_distance:.1f}m (gap {desired_gap:.1f}m), Target {acc_target_kph:.1f} kph")
+                        throttle = cruise_control(acc_target_kph, speed_kph, speed_pid, SIM_DT)
                         brake = 0.0
                     else:
                         # No object detected normal cruise control
-                        throttle = cruise_control(target_speed_kph, speed_kph, speed_pid, SIM_DT)
-                        brake = 0.0
+                        if controller_type == 'mpc':
+                            throttle, brake = accel_to_pedals(mpc_accel, mpc_cfg)
+                        else:
+                            throttle = cruise_control(target_speed_kph, speed_kph, speed_pid, SIM_DT)
+                            brake = 0.0
                     
                 except Exception as radar_e:
                     print(f"[AEB] Radar processing error: {radar_e}")
