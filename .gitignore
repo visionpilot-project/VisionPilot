@@ -29,7 +29,10 @@ logs/
 
 local_media/
 
+external/
+
 training/
+simulation/perception_client.py
 
 # For now
 docker/

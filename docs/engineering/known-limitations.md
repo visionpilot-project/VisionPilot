@@ -22,7 +22,7 @@ This document outlines the current limitations of VisionPilot, including environ
 
 - **High-Speed Lane Loss (>50 km/h)**: VisionPilot has been tested reliably around 30 km/h, but above 50–70 km/h it starts losing lanes. Because of frame-skipping and sequential inference latency, the vehicle travels farther between updates, and the BEV lookahead and polynomial fit struggle to keep up at higher speeds.
 
-- **No Traffic or Obstacle Constraints in MPC**: Object, sign, and traffic light detections are display-only right now. The MPC only tracks lane geometry—front radar TTC handles emergency braking, but there is no obstacle avoidance or lane-change planning around other traffic yet.
+- **No Traffic or Obstacle Constraints in MPC**: Object, sign, and traffic light detections are display-only right now. The MPC only tracks lane geometry, while front radar TTC handles emergency braking, but there is no obstacle avoidance or lane-change planning around other traffic yet.
 
 ## System & Runtime Bottlenecks
 
