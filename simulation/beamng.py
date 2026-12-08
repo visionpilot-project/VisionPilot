@@ -9,9 +9,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 from control_planning.lateral_control.pid_controller import PIDController, LaneKeepingController
 from control_planning.lateral_control.mpc_controller import MPCController, lane_coeffs_plausible
 from utils.mpc_logger import MPCRunLog
-from utils.lane_diagnostics import save_lane_diagnostic
-
-MAX_DIAG_FRAMES = 300  # cap on diagnostic images per run
 
 from beamngpy import BeamNGpy, Scenario, Vehicle
 from beamngpy.sensors import Camera, Lidar, Radar, GPS, AdvancedIMU
@@ -44,8 +41,8 @@ sys.modules['__main__'].MODELS = local_models
 from src.perception.object_detection.main import process_frame as object_process
 from src.perception.traffic_light_detection.main import process_frame as tl_process
 from src.perception.sign_detection.main import process_frame as sign_process
-from src.perception.lane_detection.main import process_frame_cv as cv_lane_process, process_frame_ufld
-from src.perception.lane_detection.cv.perspective import perspective_warp, get_src_points
+from src.perception.lane_detection.main import process_frame_ufld
+from src.perception.lane_detection.lane_fit import GroundCamera, LaneFitter, draw_lane_overlay
 
 from src.sensor_fusion.lidar.main import process_frame as lidar_process_frame
 from src.sensor_fusion.radar.main import process_frame as radar_process_frame
@@ -414,11 +411,6 @@ def cruise_control(target_speed_kph, current_speed_kph, speed_pid, SIM_DT):
     throttle = speed_pid.update(speed_error, SIM_DT)
     return throttle
 
-def _fmt(value, spec):
-    """Format a number, or return its str when it is None (for debug prints that must not crash the loop)."""
-    if isinstance(value, (int, float, np.floating, np.integer)):
-        return format(value, spec)
-    return str(value)
 
 def accel_to_pedals(accel, mpc_cfg):
     """
@@ -514,25 +506,31 @@ def main():
     #     print(f"[Main] Traffic setup error: {e}")
 
     # Load control parameters from config
-    beamng_cfg, _, _, control, perception_config = load_config()
+    beamng_cfg, _, sensors_config, control, perception_config = load_config()
     control_cfg = control['control']
     perception_cfg = perception_config['perception']
+
+    # Lane geometry ufld image points to road plane to lane cetner poly
+    lane_cfg = perception_cfg.get('lane_detection', {})
+    ufld_cfg = lane_cfg.get('ufld', {})
+    lane_camera = GroundCamera.from_sensor_cfg(
+        sensors_config[vehicle_model]['camera_front'],
+        height_override_m=lane_cfg.get('camera_height_m'),
+    )
+    lane_fitter = LaneFitter(lane_camera, lane_cfg.get('fit', {}))
+    print(f"[Main] Lane camera: height {lane_camera.height_m:.3f} m, pitch {math.degrees(lane_camera.pitch_rad):+.2f} deg")
     
     # load perception module flags from beamng config
     perception_flags = beamng_cfg.get('perception', {})
-    enable_cv_lane = perception_flags.get('enable_cv_lane_detection', True)
     enable_obj_det = perception_flags.get('enable_object_detection', True)
     enable_tl_det = perception_flags.get('enable_traffic_light_detection', True)
     enable_sign_det = perception_flags.get('enable_sign_detection', True)
     enable_ufld = perception_flags.get('enable_ufld', True)
     enable_lidar_processing = perception_flags.get('enable_lidar_processing', False)
-    debug_cv_lane = perception_flags.get('debug_cv_lane_detection', False)
-    debug_perspective = perception_flags.get('debug_perspective', False)
-    print(f"[Main] perception flags - lane:{enable_cv_lane} obj:{enable_obj_det} tl:{enable_tl_det} sign:{enable_sign_det} debug:{debug_cv_lane}")
+    print(f"[Main] perception flags - ufld:{enable_ufld} obj:{enable_obj_det} tl:{enable_tl_det} sign:{enable_sign_det}")
 
     # Enable debug for steering PID to see terms
     lane_keeper = LaneKeepingController(control_cfg['lane_keeping'], debug=False)
-    previous_steering = 0.0
 
     min_gap = control_cfg['min_gap']
     set_speed_kph = control_cfg['target_speed_kph']
@@ -545,15 +543,15 @@ def main():
 
     frame_count = 0
 
-    # Cache last valid lane detection for frame skipping
-    last_deviation = 0.0
-    last_deviation_ahead = 0.0
-    last_curvature_radius = float('inf')
-    last_ufld_mask = None
+    # Lane state shared by both controllers
+    # Lane center in the ego frame: y(x) = c0 + c1 x + c2 x^2 + c3 x^3, x forward from the camera, y left, meters
+    last_center_coeffs = None
+    lane_lost_ticks = 0  # counted on lane detection frames
+    ufld_result = None
+    lane_meas = None
     object_frame_skip = perception_flags.get('object_detection_frame_skip', 6)
     traffic_light_frame_skip = perception_flags.get('traffic_light_detection_frame_skip', 6)
     sign_frame_skip = perception_flags.get('sign_detection_frame_skip', 10)
-    cv_lane_frame_skip = perception_flags.get('cv_lane_detection_frame_skip', 2)
     ufld_frame_skip = perception_flags.get('ufld_frame_skip', 1)
 
     object_detections = []
@@ -577,10 +575,7 @@ def main():
         mpc_u_prev = (0.0, 0.0)  # (a, delta) applied on the previous tick, rad
         delta = 0.0
         set_speed_mps = set_speed_kph / 3.6
-        last_center_coeffs = None
-        lane_lost_ticks = 0  # counted on detection frames
         mpc_log = MPCRunLog()  # saved as CSV + PNG when the run ends
-        diag_saved = 0  # diagnostic BEV images saved for rejected or jumping lane fits
     else:
         mpc_log = None
     try:
@@ -648,98 +643,47 @@ def main():
                 elif not enable_sign_det:
                     sign_detections = []
 
-                if enable_cv_lane and (frame_count % cv_lane_frame_skip == 0):
-                    lane_start = time.perf_counter()
-                    cv_result_image, metrics = cv_lane_process(
-                        img,
-                        speed=speed_kph,
-                        previous_steering=previous_steering,
-                        debug_display=debug_cv_lane,
-                        perspective_debug_display=debug_perspective,
-                        vehicle_model=vehicle_model,
-                        num_lanes=3,
-                        lookahead_m=lane_keeper.lookahead_m(speed_kph),
-                        ufld_mask=last_ufld_mask
-                    )
-                    print(f"[TIMING] lane detection: {(time.perf_counter()-lane_start)*1000:.1f}ms")
+                # Lane detection (UFLD only)
+                if enable_ufld and frame_count % ufld_frame_skip == 0:
+                    ufld_start = time.perf_counter()
+                    ufld_result = process_frame_ufld(img, ufld_cfg)
+                    print(f"[TIMING] UFLD: {(time.perf_counter()-ufld_start)*1000:.1f}ms")
 
-                    # Update cache with new detection
-                    lane_metrics = metrics
-                    if lane_metrics.get('valid'):
-                        last_deviation = lane_metrics.get('deviation', last_deviation)
-                        last_deviation_ahead = lane_metrics.get('deviation_ahead', last_deviation_ahead)
-                        last_curvature_radius = lane_metrics.get('curvature_radius', last_curvature_radius)
+                    # Lane center polynomial [c0, c1, c2, c3] from the UFLD lane points
+                    if ufld_result is not None:
+                        lane_meas = lane_fitter.measure(ufld_result['lanes'], ufld_result['max_points'], img.shape)
+                        new_coeffs = lane_meas['center_coeffs']
+                        if new_coeffs is None:
+                            print(f"[LANE] No lane center: {lane_meas['reason']}")
+                        else:
+                            width_txt = f"{lane_meas['lane_width_m']:.2f} m" if lane_meas['lane_width_m'] is not None else "n/a"
+                            print(f"[LANE] source={lane_meas['source']} width={width_txt} quality={lane_meas['quality']:.2f}")
+                    else:
+                        lane_meas = None
+                        new_coeffs = None
 
                     # Gate the lane fit before the MPC sees it
-                    new_coeffs = lane_metrics.get('center_coeffs')
-                    diag_kind = None
-                    diag_reason = ''
                     if new_coeffs is not None and controller_type == 'mpc':
-                        gate_cfg = mpc_cfg['lane_gate']
-                        accepted, reason = lane_coeffs_plausible(new_coeffs, last_center_coeffs, gate_cfg)
+                        accepted, reason = lane_coeffs_plausible(new_coeffs, last_center_coeffs, mpc_cfg['lane_gate'])
                         if not accepted:
                             print(f"[MPC] lane fit rejected: {reason}")
                             new_coeffs = None
-                            diag_kind, diag_reason = 'rejected', reason
-                        elif last_center_coeffs is not None:
-                            d0 = new_coeffs[0] - last_center_coeffs[0]
-                            d1 = new_coeffs[1] - last_center_coeffs[1]
-                            if abs(d0) > gate_cfg['diag_offset_jump_m'] or abs(d1) > gate_cfg['diag_heading_jump_rad']:
-                                diag_kind, diag_reason = 'jump', f"jump d0={d0:+.3f} m, d1={d1:+.3f} rad"
-
-                    if diag_kind is not None and mpc_log is not None and lane_metrics.get('bev_debug') is not None and diag_saved < MAX_DIAG_FRAMES:
-                        current_lane = lane_metrics.get('current_lane') or {}
-                        raw = lane_metrics.get('center_coeffs')
-                        save_lane_diagnostic(
-                            os.path.join(mpc_log.out_dir, 'diagnostics'),
-                            f"frame_{frame_count:05d}_{diag_kind}.png",
-                            lane_metrics['bev_debug'],
-                            [
-                                f"frame {frame_count}  t={frame_count * SIM_DT:.2f}s  v={speed_kph:.1f} kph",
-                                f"{diag_kind}: {diag_reason}",
-                                f"lane {current_lane.get('lane_class', '?')} ID {current_lane.get('lane_id', '?')}",
-                                f"raw c0={_fmt(raw[0] if raw else None, '+.3f')} c1={_fmt(raw[1] if raw else None, '+.3f')}",
-                                f"lane width (geometry) {_fmt(lane_metrics.get('lane_width_geom_m'), '.2f')} m",
-                            ],
-                        )
-                        diag_saved += 1
 
                     if new_coeffs is not None:
                         last_center_coeffs = new_coeffs
                         lane_lost_ticks = 0
+                        print(f"[MAIN] Lane center c0={last_center_coeffs[0]:+.3f} m, c1={last_center_coeffs[1]:+.3f} rad")
                     else:
                         lane_lost_ticks += 1
-                else:
-                    cv_result_image = None
-                    lane_metrics = {'valid': False}
-                    print(f"[TIMING] lane detection: SKIPPED (using cached)")
-
-                # Refresh UFLD after CV so the next CV pass uses the newest mask.
-                if enable_ufld and frame_count % ufld_frame_skip == 0:
-                    ufld_start = time.perf_counter()
-                    last_ufld_mask = process_frame_ufld(img)
-                    print(f"[TIMING] UFLD: {(time.perf_counter()-ufld_start)*1000:.1f}ms")
+                        print(f"[MAIN] No lane measurement ({lane_lost_ticks} frames)")
 
                 logger.info(f"Local processing latency: {(time.time()-start_proc)*1000:.1f}ms")
 
-                # Use current detection if valid, else fall back to cached
-                if lane_metrics.get('valid'):
-                    deviation = lane_metrics.get('deviation')
-                    deviation_ahead = lane_metrics.get('deviation_ahead')
+                # Lane center offset at the PID lookahead (positive = vehicle right of the center), None while the lane is lost
+                if last_center_coeffs is not None and lane_lost_ticks == 0:
+                    deviation_ahead = float(np.polyval(last_center_coeffs[::-1], lane_keeper.lookahead_m(speed_kph)))
                 else:
-                    deviation = last_deviation
-                    deviation_ahead = last_deviation_ahead
-                curvature_radius = last_curvature_radius
-                
-                # Log lane tracking info (only on detection frames)
-                if frame_count % cv_lane_frame_skip == 0:
-                    current_lane = lane_metrics.get('current_lane')
-                    if deviation is None:
-                        print(f"[MAIN] Lane not valid: {lane_metrics.get('error', 'metrics rejected')}")
-                    elif current_lane:
-                        print(f"[MAIN] Tracking: lane={current_lane.get('lane_class', '?')} (ID:{current_lane.get('lane_id', '?')}), pos_in_lane={_fmt(current_lane.get('position_in_lane'), '.2f')}, deviation={_fmt(deviation, '.3f')}m, dev_ahead={_fmt(deviation_ahead, '.3f')}m @ {_fmt(lane_metrics.get('lookahead_m'), '.1f')}m, R={_fmt(curvature_radius, '.0f')}m")
-                    else:
-                        print(f"[MAIN] No lane tracked, deviation={_fmt(deviation, '.3f')}m, dev_ahead={_fmt(deviation_ahead, '.3f')}m")
+                    deviation_ahead = None
 
             except Exception as agg_e:
                 print(f"[Main] Local perception error: {agg_e}")
@@ -849,19 +793,17 @@ def main():
                     c1=last_center_coeffs[1] if last_center_coeffs is not None else None,
                     c2=last_center_coeffs[2] if last_center_coeffs is not None else None,
                     c3=last_center_coeffs[3] if last_center_coeffs is not None else None,
-                    dev_bottom=deviation, dev_ahead=deviation_ahead,
-                    lane_width_geom=lane_metrics.get('lane_width_geom_m'),
+                    dev_bottom=None, dev_ahead=deviation_ahead,
+                    lane_width_geom=lane_meas['lane_width_m'] if lane_meas is not None else None,
                     a=mpc_accel, delta=delta, steer=steering, throttle=throttle, brake=brake,
                     solve_ms=mpc_solve_ms, success=mpc_success,
                 )
 
-            previous_steering = steering
-
-            # Display CV lane detection window
-            if cv_result_image is not None:
-                cv_disp = cv2.cvtColor(cv_result_image, cv2.COLOR_RGB2BGR) if len(cv_result_image.shape) == 3 else cv_result_image
-                cv_disp = cv2.resize(cv_disp, (0, 0), fx=0.5, fy=0.5)
-                cv2.imshow('CV Lane Detection', cv_disp)
+            # Display UFLD lane detection window
+            if ufld_result is not None:
+                ufld_disp = draw_lane_overlay(img_bgr, ufld_result, lane_meas, lane_camera)
+                ufld_disp = cv2.resize(ufld_disp, (0, 0), fx=0.5, fy=0.5)
+                cv2.imshow('UFLD Lane Detection', ufld_disp)
 
 
             # Draw and show Combined object detections window, only when a detector is enabled

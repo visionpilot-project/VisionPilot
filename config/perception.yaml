@@ -1,31 +1,23 @@
 # WIP configuration file for perception module
 perception:
   lane_detection:
-    cv:
-      sliding_window:
-        num_windows: 7
-        margin: 100
-        min_pixels: 50
-        max_jump: 80
-        max_center_shift: 80
-      gap_size_filling: 20
-    thresholding:
-    fusion:
-      cv_weight: 0.80
-      dl_weight: 0.20
-    confidence:
-      scnn_weights:
-        'num_lines': 0.15
-        'length': 0.15
-        'geometry': 0.25
-        'temporal': 0.15
-        'existence': 0.20 # SCNN-specific: direct lane existence probability
-        'seg_quality': 0.10 # SCNN-specific: segmentation confidence
-      cv_weights:
-        'num_lines': 0.2
-        'length': 0.2
-        'geometry': 0.4
-        'temporal': 0.2
+    ufld:
+      min_row_exist_frac: 0.5 # share of row anchors an ego line must be found on to count as detected
+      min_col_exist_frac: 0.25 # same for the outer lines (column anchors)
+    # null = camera_front z position from sensors.yaml (assumes the vehicle origin is at road level).
+    # Lateral distances scale with this height: if a known 3.5 m lane reads 3.8 m, the height is ~8% too high.
+    camera_height_m: null
+    fit:
+      min_x_m: 3.0 # nearest road distance used for the fit
+      max_x_m: 50.0 # farthest road distance used for the fit
+      min_points: 6 # points a lane line needs after the range cut
+      min_span_m: 10.0 # forward length a lane line must cover
+      poly_degree: 2 # lane line polynomial degree (the MPC takes up to 3)
+      lane_width_min_m: 2.8 # reject ego line pairs narrower than this
+      lane_width_max_m: 4.5 # reject ego line pairs wider than this
+      max_heading_diff_rad: 0.08 # reject ego line pairs that are not parallel
+      nominal_lane_width_m: 3.5 # used for single-line centers until both lines have been seen
+      lane_width_alpha: 0.2 # smoothing of the remembered lane width
 
   sign_detection:
     confidence_treshold: 0.45

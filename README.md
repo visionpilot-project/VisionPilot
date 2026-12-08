@@ -10,16 +10,17 @@
 
 ## Overview
 
-A modular Python project for autonomous driving research and prototyping, fully integrated with the BeamNG.tech simulator and Foxglove visualization. This system combines traditional computer vision algorithms and deep learning (CNN, UFLD) with real-time sensor fusion and autonomous vehicle control to tackle:
+A modular Python project for autonomous driving research and prototyping, built on the BeamNG.tech simulator. VisionPilot uses deep learning for perception (UFLDv2, YOLO, CNN) and Model Predictive Control for driving:
 
-- **Multi-Lane Detection**: UFLD, Traditional CV
-- **Traffic Sign**: Classification & Detection
-- **Traffic Lights**: Classification & Detection
-- **Multi-Class Object Detection**: Vehicles, pedestrians, cyclists and more
-- **Multi-Sensor Fusion**: Camera, Lidar, Radar
-- **Real-Time Control**: MPC steering, Adaptive Cruise Control (ACC), Automatic Emergency Braking (AEB)
-- **Visualization**: Real-time monitoring with Foxglove WebSocket + multiple CV windows
+- **Lane Detection**: UFLDv2 lane points projected to the ground plane and fitted in metric vehicle coordinates
+- **Traffic Sign**: Classification & Detection (display only, not yet used for decisions)
+- **Traffic Lights**: Classification & Detection (display only)
+- **Multi-Class Object Detection**: Vehicles, pedestrians, cyclists and more (display only)
+- **Radar**: Front radar for emergency braking and cruise control (being reworked)
+- **Control**: MPC for steering and speed, with a PID controller as a baseline
 - **Configuration System**: YAML-based modular settings
+
+> **Architecture overhaul in progress:** The classical computer vision lane pipeline (color thresholding, pixel voting, sliding windows, BEV warping) has been removed. Lane detection is now UFLDv2-only, and the fit from UFLD lane points to the lane center polynomial the MPC follows is being built. Until it lands, the vehicle does not steer on its own.
   
 > **Looking Ahead**: While VisionPilot currently runs on BeamNG.tech, integration with the **CARLA Simulator** is planned on our roadmap. If you are interested in helping build the CARLA bridge, PRs are welcome and much appreciated!
 
@@ -66,7 +67,7 @@ The checked-in settings provide a working baseline; for a default run, only upda
 | **beamng.yaml** | Main configuration file containing the path to your BeamNG.tech installation. **Required for basic setup** |
 | **config.py** | Python configuration module that loads and manages all YAML settings |
 | **control.yaml** | Steering, throttle, MPC & PID parameters, and speed control settings |
-| **perception.yaml** | Computer vision pipeline settings (lane detection, object detection thresholds) |
+| **perception.yaml** | Perception settings (detection thresholds, radar) |
 | **scenarios.yaml** | Simulation scenario definitions and test environments |
 | **sensors.yaml** | Sensor configuration (camera, LiDAR, radar parameters) |
 
@@ -145,8 +146,10 @@ The simulation will initialize BeamNG.tech, load the perception models, and begi
 
 ## Demos
 
+> **Note:** The lane detection demos below were recorded with the previous hybrid UFLD + classical CV pipeline, which has since been replaced by UFLDv2-only lane detection.
+
 ### Multi-Lane Detection Stress Testing
-Evaluation of the multi-lane perception pipeline across various environmental edge cases, including high-glare transitions, low-light tunnels, and heavy atmospheric fog:
+Evaluation of the previous multi-lane perception pipeline across various environmental edge cases, including high-glare transitions, low-light tunnels, and heavy atmospheric fog:
 
 <img src="media/demo_gifs/multi-lane.gif" alt="Multi-Lane Detection Stress Testing" width="600" height="337" />
 
@@ -198,7 +201,7 @@ This demo shows real-time traffic light detection and classification:
 
 ### Lane Detection & Keeping (v2)
 
-Watch the improved autonomous lane keeping demo (v2) in BeamNG.tech, featuring smoother fused CV+SCNN lane detection, stable PID steering, and robust cruise control:
+Watch the improved autonomous lane keeping demo (v2) in BeamNG.tech, recorded with the earlier fused CV + SCNN lane detection and PID steering:
 
 <img src="media/demo_gifs/lane.gif" alt="Lane Detection Demo" width="600" height="337" />
 
@@ -215,13 +218,11 @@ The original demo is still available for reference:
 ---
 
 ### Ultra-Fast Lane Detection (UFLD)
-Watch the UFLD perform real-time lane detection with temporal spline smoothing on highway video.
+Watch UFLDv2 perform real-time lane detection on highway video. UFLDv2 is now VisionPilot's only lane detection model.
 
 <img src="media/demo_gifs/ufld_demo.gif" alt="UFLD Lane Detection Demo" width="600" height="337" />
 
 **Extended Demo:** [Watch the full video here](https://youtu.be/Dkj-diRK334)
-
-> Note: Because UFLDv2 operates as an internal feature module in VisionPilot's multi-feature voting pipeline, this standalone demo highlights the underlying model's perception capabilities before its output is merged into the final pixel voting matrix.
 
 ---
 
@@ -337,14 +338,12 @@ Extract individual results + visualize
   - [ ] 💤 Multi Camera Setup (Will implement after all other camera-based features are finished)
   - [ ] Multi-Object Tracking (MOT)
   
-- [x] Lane & Drivable Area Segmentation
-  - [x] Lane detection Fusion (UFLD / CV)
-  - [x] 🔥 Ultra Fast Lane Detection (UFLD) integration
-  - [x] Traditional CV Lane Detection (with Majority Voting & Lighting condition Detection)
-    - [x] Improve voting system and add additional features
-    - [x] Lighting Condition Detection
-  - [x] Detect multiple lanes
-  - [x] 🔥 Handle dashed lines better in lane detection
+- [ ] Lane Detection
+  - [x] Ultra Fast Lane Detection (UFLDv2) integration
+  - [x] ~~Traditional CV lane detection and UFLD/CV pixel voting~~ (removed in favor of UFLDv2-only)
+  - [x] 🔥 Project UFLD lane points to the ground plane and fit the lane center polynomial
+  - [ ] 🔥 Lane-state Kalman filter (replaces ad-hoc plausibility gates)
+  - [ ] Fine-tune UFLDv2 on recorded BeamNG drives
 
 ### Sensor Fusion
 
@@ -369,9 +368,9 @@ Extract individual results + visualize
   - [x] ⭐ Model Predictive Control (MPC) for more advanced control strategies
 
 - [ ] Safety & Driving Assist
-  - [x] Adaptive Cruise Control (ACC)
+  - [ ] ⭐ Adaptive Cruise Control (ACC) (being reworked to feed the MPC target speed)
     - [x] Cruise Control (CC)
-  - [x] Automatic Emergency Braking (AEB)
+  - [ ] ⭐ Automatic Emergency Braking (AEB) (being reworked as an independent safety supervisor)
   - [ ] 🔥 Blind Spot Monitoring (BSD)
   - [x] Dynamic Target Speed
   - [x] Curve Speed Optimization

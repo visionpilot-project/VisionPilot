@@ -5,7 +5,6 @@ simulation:
   deterministic_fps: 60
 
 perception:
-  enable_cv_lane_detection: true
   enable_object_detection: false
   enable_traffic_light_detection: false
   enable_sign_detection: false
@@ -15,11 +14,7 @@ perception:
   object_detection_frame_skip: 6
   traffic_light_detection_frame_skip: 6
   sign_detection_frame_skip: 10
-  cv_lane_detection_frame_skip: 1
-  ufld_frame_skip: 2
-
-  debug_cv_lane_detection: true
-  debug_perspective: false
+  ufld_frame_skip: 1 # UFLD is the only lane source, so it runs every frame
 
 vehicles:
   etk800:

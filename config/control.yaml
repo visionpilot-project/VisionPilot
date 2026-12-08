@@ -48,8 +48,6 @@ control:
       max_offset_jump_m: 0.5 # lane offset change limit
       max_heading_jump_rad: 0.1 # lane heading change limit
       max_lost_frames: 1 # frames before steering stops
-      diag_offset_jump_m: 0.1 # diagnose sudden lane offset changes
-      diag_heading_jump_rad: 0.03 # diagnose sudden lane heading changes
 
   target_speed_kph: 45
   min_gap: 10.0

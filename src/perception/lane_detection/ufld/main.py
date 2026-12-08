@@ -1,7 +1,6 @@
 import sys
 import os
 import torch
-import cv2
 import numpy as np
 from pathlib import Path
 import torchvision.transforms as transforms
@@ -13,6 +12,9 @@ from ufldv2.model.model_culane import get_model as get_culane_model
 from ufldv2.utils.config import Config
 
 
+from src.perception.lane_detection.slots import SLOT_LEFT_OUTER, SLOT_EGO_LEFT, SLOT_EGO_RIGHT, SLOT_RIGHT_OUTER
+
+
 def pred2coords(
     pred,
     row_anchor,
@@ -20,7 +22,16 @@ def pred2coords(
     local_width=1,
     original_image_width=1640,
     original_image_height=590,
+    min_row_exist_frac=0.5,
+    min_col_exist_frac=0.25,
 ):
+    """
+    Decode UFLDv2 output into image points per lane line slot.
+
+    Returns:
+        dict slot -> float array (N, 2) of (u, v) pixels in the full frame. Slots whose line was not
+        detected are missing from the dict, so a slot number always means the same line.
+    """
     batch_size, num_grid_row, num_cls_row, num_lane_row = pred["loc_row"].shape
     batch_size, num_grid_col, num_cls_col, num_lane_col = pred["loc_col"].shape
 
@@ -33,13 +44,13 @@ def pred2coords(
     pred["loc_row"] = pred["loc_row"].cpu()
     pred["loc_col"] = pred["loc_col"].cpu()
 
-    coords = []
-    row_lane_idx = [1, 2]
-    col_lane_idx = [0, 3]
+    coords = {}
+    row_lane_idx = [SLOT_EGO_LEFT, SLOT_EGO_RIGHT]
+    col_lane_idx = [SLOT_LEFT_OUTER, SLOT_RIGHT_OUTER]
 
     for i in row_lane_idx:
         tmp = []
-        if valid_row[0, :, i].sum() > num_cls_row / 2:
+        if valid_row[0, :, i].sum() > num_cls_row * min_row_exist_frac:
             for k in range(valid_row.shape[1]):
                 if valid_row[0, k, i]:
                     all_ind = torch.tensor(
@@ -60,12 +71,12 @@ def pred2coords(
                         * all_ind.float()
                     ).sum() + 0.5
                     out_tmp = out_tmp / (num_grid_row - 1) * original_image_width
-                    tmp.append((int(out_tmp), int(row_anchor[k] * original_image_height)))
-            coords.append(tmp)
+                    tmp.append((float(out_tmp), float(row_anchor[k]) * original_image_height))
+            coords[i] = np.array(tmp, dtype=np.float64).reshape(-1, 2)
 
     for i in col_lane_idx:
         tmp = []
-        if valid_col[0, :, i].sum() > num_cls_col / 4:
+        if valid_col[0, :, i].sum() > num_cls_col * min_col_exist_frac:
             for k in range(valid_col.shape[1]):
                 if valid_col[0, k, i]:
                     all_ind = torch.tensor(
@@ -88,87 +99,29 @@ def pred2coords(
                     out_tmp = (
                         out_tmp / (num_grid_col - 1) * original_image_height
                     )
-                    tmp.append((int(col_anchor[k] * original_image_width), int(out_tmp)))
-            coords.append(tmp)
+                    tmp.append((float(col_anchor[k]) * original_image_width, float(out_tmp)))
+            coords[i] = np.array(tmp, dtype=np.float64).reshape(-1, 2)
 
     return coords
 
 
-def generate_smoothed_spline_vote_mask(
-    coords, frame_shape, prev_coeffs_dict, lane_width=4, alpha=0.35, min_points=3
-):
-    """Converts UFLDv2 keypoints into a thin, temporally smoothed binary lane mask.
-
-    - prev_coeffs_dict: State dictionary carrying polynomial history across frames to stop jitter
-    - lane_width: Thinner lines (default: 4px)
-    - alpha: Smoothing factor between 0 and 1 (lower = smoother/less jitter)
-    """
-    h, w = frame_shape[:2]
-    binary_mask = np.zeros((h, w), dtype=np.uint8)
-
-    for lane_idx, lane in enumerate(coords):
-        if len(lane) < min_points:
-            if lane_idx in prev_coeffs_dict:
-                del prev_coeffs_dict[lane_idx]
-            continue
-
-        pts = np.array(lane)
-        x = pts[:, 0]
-        y = pts[:, 1]
-
-        try:
-            curr_coeffs = np.polyfit(y, x, 2)
-
-            if prev_coeffs_dict.get(lane_idx) is not None:
-                smoothed_coeffs = alpha * curr_coeffs + (1 - alpha) * prev_coeffs_dict[lane_idx]
-            else:
-                smoothed_coeffs = curr_coeffs
-
-            prev_coeffs_dict[lane_idx] = smoothed_coeffs
-
-            y_min, y_max = int(np.min(y)), int(np.max(y))
-            y_dense = np.linspace(y_min, y_max, num=(y_max - y_min + 1))
-            x_dense = np.polyval(smoothed_coeffs, y_dense)
-
-            curve_points = np.column_stack((x_dense, y_dense)).astype(np.int32)
-            curve_points[:, 0] = np.clip(curve_points[:, 0], 0, w - 1)
-            curve_points[:, 1] = np.clip(curve_points[:, 1], 0, h - 1)
-            curve_points = curve_points.reshape((-1, 1, 2))
-
-            cv2.polylines(
-                binary_mask,
-                [curve_points],
-                isClosed=False,
-                color=255,
-                thickness=lane_width,
-            )
-
-        except (np.linalg.LinAlgError, ValueError):
-            pts_formatted = pts.reshape((-1, 1, 2))
-            cv2.polylines(
-                binary_mask,
-                [pts_formatted],
-                isClosed=False,
-                color=255,
-                thickness=lane_width,
-            )
-
-    return binary_mask
-
-
 class UFLDv2Inference:
-    def __init__(self, model_path, config_path, device=None):
+    def __init__(self, model_path, config_path, device=None, min_row_exist_frac=0.5, min_col_exist_frac=0.25):
         """
-        Initialize UFLDv2 inference wrapper with temporal smoothing.
+        Initialize UFLDv2 inference wrapper.
 
         Args:
             model_path (str): Path to the model checkpoint
             config_path (str): Path to the config file
             device (torch.device): Device to run inference on (cuda or cpu)
+            min_row_exist_frac: Fraction of row anchors an ego line must be detected on to be kept
+            min_col_exist_frac: Fraction of column anchors an outer line must be detected on to be kept
         """
         self.device = device or (torch.device('cuda:0') if torch.cuda.is_available() else torch.device('cpu'))
         self.model_path = Path(model_path)
         self.config_path = Path(config_path)
+        self.min_row_exist_frac = min_row_exist_frac
+        self.min_col_exist_frac = min_col_exist_frac
 
         self.cfg = self._load_config()
         self._setup_anchors()
@@ -180,8 +133,6 @@ class UFLDv2Inference:
             transforms.ToTensor(),
             transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
         ])
-
-        self.prev_lane_coeffs = {}
 
         print(f"[UFLDv2] Model loaded from {self.model_path}")
         print(f"[UFLDv2] Config: height={self.cfg.train_height}, width={self.cfg.train_width}, crop_ratio={self.cfg.crop_ratio}")
@@ -235,18 +186,26 @@ class UFLDv2Inference:
 
     def infer(self, image, debug=False):
         """
-        Run inference on an image and return binary lane mask.
+        Run inference on an image and return the detected lane line points.
 
         Args:
             image (numpy array): RGB image (H, W, 3) in uint8. Image is cropped from bottom before processing.
             debug (bool): Whether to print debug info
 
         Returns:
-            numpy array: Binary lane mask (H, W) with lanes drawn as white pixels in full frame coordinates
+            dict:
+                lanes: slot -> float array (N, 2) of (u, v) points in full frame pixels (see SLOT_* constants),
+                       only for detected lines
+                max_points: slot -> number of anchors that slot is sampled on (for a detection quality ratio)
         """
+        max_points = {
+            SLOT_LEFT_OUTER: int(self.cfg.num_col),
+            SLOT_EGO_LEFT: int(self.cfg.num_row),
+            SLOT_EGO_RIGHT: int(self.cfg.num_row),
+            SLOT_RIGHT_OUTER: int(self.cfg.num_col),
+        }
         if image is None or image.size == 0:
-            return np.zeros((image.shape[0] if image is not None else 480,
-                           image.shape[1] if image is not None else 640), dtype=np.uint8)
+            return {'lanes': {}, 'max_points': max_points}
 
         try:
             h_orig, w_orig = image.shape[:2]
@@ -268,20 +227,14 @@ class UFLDv2Inference:
                 self.col_anchor,
                 original_image_width=w_orig,
                 original_image_height=h_orig,
+                min_row_exist_frac=self.min_row_exist_frac,
+                min_col_exist_frac=self.min_col_exist_frac,
             )
 
-            ufld_mask = generate_smoothed_spline_vote_mask(
-                coords,
-                (h_orig, w_orig),
-                prev_coeffs_dict=self.prev_lane_coeffs,
-                lane_width=4,
-                alpha=0.25
-            )
-
-            return (ufld_mask > 0).astype(np.uint8)
+            return {'lanes': coords, 'max_points': max_points}
 
         except Exception as e:
             print(f"[UFLDv2] Inference error: {e}")
             import traceback
             traceback.print_exc()
-            return np.zeros((image.shape[0], image.shape[1]), dtype=np.uint8)
+            return {'lanes': {}, 'max_points': max_points}
