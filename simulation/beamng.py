@@ -4,7 +4,9 @@ import traceback
 import yaml
 import logging
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, 'src'))
 
 from control_planning.lateral_control.pid_controller import PIDController, LaneKeepingController
 from control_planning.lateral_control.mpc_controller import MPCController, lane_coeffs_plausible

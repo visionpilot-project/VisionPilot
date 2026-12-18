@@ -33,14 +33,12 @@ A modular Python project for autonomous driving research and prototyping, built 
   - [Table of Contents](#table-of-contents)
   - [Usage](#usage)
   - [Demos](#demos)
+    - [Lane Detection \& Keeping (v3)](#lane-detection--keeping-v3)
+    - [Emergency Braking (AEB)](#emergency-braking-aeb)
     - [Multi-Lane Detection Stress Testing](#multi-lane-detection-stress-testing)
-    - [Emergency Braking (AEB)](#emergency-braking-aeb-demo)
     - [Blind Spot Detection (BSD)](#blind-spot-detection-bsd)
     - [Sign Detection \& Classification](#sign-detection--classification)
-    - [Traffic Light Detection \& Classification](#traffic-light-detection--classification-demo)
-    - [Lane Detection & Keeping (v2)](#lane-detection--keeping-v2)
-    - [Previous Lane Detection & Keeping (v1)](#previous-lane-detection--keeping-v1)
-    - [Ultra-Fast Lane Detection (UFLD)](#ultra-fast-lane-detection-ufld)
+    - [Traffic Light Detection \& Classification](#traffic-light-detection--classification)
     - [Foxglove Visualization](#foxglove-visualization)
   - [Sensor Suite](#sensor-suite)
   - [Roadmap](#roadmap)
@@ -146,14 +144,25 @@ The simulation will initialize BeamNG.tech, load the perception models, and begi
 
 ## Demos
 
-> **Note:** The lane detection demos below were recorded with the previous hybrid UFLD + classical CV pipeline, which has since been replaced by UFLDv2-only lane detection.
+### Lane Detection & Keeping (v3)
 
-### Multi-Lane Detection Stress Testing
-Evaluation of the previous multi-lane perception pipeline across various environmental edge cases, including high-glare transitions, low-light tunnels, and heavy atmospheric fog:
+The current pipeline: UFLDv2-only lane detection with MPC steering. This clip only shows steady highway driving, which earlier versions could also do. The full video is where the difference shows: it takes on the situations that used to break the old pipeline, including highway merges and exits, a sudden handbrake, and a tunnel, and it stays on the road through all of them.
 
-<img src="media/demo_gifs/multi-lane.gif" alt="Multi-Lane Detection Stress Testing" width="600" height="337" />
+<img src="media/demo_gifs/demo.gif" alt="Lane Detection and Keeping Demo (v3)" width="600" height="337" />
 
-**Extended Demo:** [Watch the full video here](https://youtu.be/IvmJ01pYCSE)
+**Full Demo (recommended):** [Watch the full video here](https://youtu.be/86T5Wf502rc)
+
+---
+
+### Lane Detection & Keeping (v2)
+
+Older version, recorded with the fused CV + SCNN lane detection and PID steering: [Watch the video (v2)](https://www.youtube.com/watch?v=7eA_XfIkLWQ)
+
+---
+
+### Lane Detection & Keeping (v1)
+
+The original version, kept for reference: [Watch the video (v1)](https://youtu.be/f9mHigMKME8)
 
 ---
 
@@ -164,6 +173,15 @@ Watch the Emergency Braking System (AEB) in action with real-time radar filterin
 <img src="media/demo_gifs/aeb_gif.gif" alt="AEB Demo" width="600" height="337" />
 
 **Extended Demo:** [Watch the full video here](https://www.youtube.com/watch?v=Z8Y2-MpmrRg)
+
+---
+
+### Multi-Lane Detection Stress Testing
+Evaluation of the previous (hybrid UFLD + classical CV) multi-lane perception pipeline across various environmental edge cases, including high-glare transitions, low-light tunnels, and heavy atmospheric fog:
+
+<img src="media/demo_gifs/multi-lane.gif" alt="Multi-Lane Detection Stress Testing" width="600" height="337" />
+
+**Extended Demo:** [Watch the full video here](https://youtu.be/IvmJ01pYCSE)
 
 <!--
 ---
@@ -196,33 +214,6 @@ This demo shows real-time traffic light detection and classification:
 <img src="media/demo_gifs/traffic_light_demo.gif" alt="Traffic Light Detection & Classification Demo" width="600" height="337" />
 
 > No extended demo available yet.
-
----
-
-### Lane Detection & Keeping (v2)
-
-Watch the improved autonomous lane keeping demo (v2) in BeamNG.tech, recorded with the earlier fused CV + SCNN lane detection and PID steering:
-
-<img src="media/demo_gifs/lane.gif" alt="Lane Detection Demo" width="600" height="337" />
-
-**Extended Demo:** [Watch the full video here](https://www.youtube.com/watch?v=7eA_XfIkLWQ)
-
-> Note: Very low-light (tunnel) scenarios are not yet supported.
-
-### Previous Lane Detection & Keeping (v1)
-
-The original demo is still available for reference:
-
-[Lane Keeping & Multi-Model Detection Demo (v1)](https://youtu.be/f9mHigMKME8)
-
----
-
-### Ultra-Fast Lane Detection (UFLD)
-Watch UFLDv2 perform real-time lane detection on highway video. UFLDv2 is now VisionPilot's only lane detection model.
-
-<img src="media/demo_gifs/ufld_demo.gif" alt="UFLD Lane Detection Demo" width="600" height="337" />
-
-**Extended Demo:** [Watch the full video here](https://youtu.be/Dkj-diRK334)
 
 ---
 
