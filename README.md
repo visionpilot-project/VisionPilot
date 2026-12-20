@@ -20,7 +20,7 @@ A modular Python project for autonomous driving research and prototyping, built 
 - **Control**: MPC for steering and speed, with a PID controller as a baseline
 - **Configuration System**: YAML-based modular settings
 
-> **Architecture overhaul in progress:** The classical computer vision lane pipeline (color thresholding, pixel voting, sliding windows, BEV warping) has been removed. Lane detection is now UFLDv2-only, and the fit from UFLD lane points to the lane center polynomial the MPC follows is being built. Until it lands, the vehicle does not steer on its own.
+> **Lane detection:** The classical computer vision lane pipeline (color thresholding, pixel voting, sliding windows, BEV warping) has been removed. Lane detection is now UFLDv2-only, with the lane points projected to the ground plane and fitted into the lane center polynomial the MPC follows. The pretrained CULane weights still struggle in some scenarios, particularly low light and tunnels, so UFLDv2 will be fine-tuned on the BeamNG domain.
   
 > **Looking Ahead**: While VisionPilot currently runs on BeamNG.tech, integration with the **CARLA Simulator** is planned on our roadmap. If you are interested in helping build the CARLA bridge, PRs are welcome and much appreciated!
 
@@ -146,9 +146,9 @@ The simulation will initialize BeamNG.tech, load the perception models, and begi
 
 ### Lane Detection & Keeping (v3)
 
-The current pipeline: UFLDv2-only lane detection with MPC steering. This clip only shows steady highway driving, which earlier versions could also do. The full video is where the difference shows: it takes on the situations that used to break the old pipeline, including highway merges and exits, a sudden handbrake, and a tunnel, and it stays on the road through all of them.
+The current pipeline: UFLDv2-only lane detection with MPC steering. This clip only shows steady highway driving, which earlier versions could also do. The full video is where the difference shows: it takes on the situations that used to break the old pipeline, including highway merges and exits and a sudden handbrake. It also drives through a tunnel, but that is not a clean result: the tunnel was not a tight curve, and I gave the car a nudge towards the end of it. Low light and tunnels are still a known weak spot until UFLDv2 is fine-tuned on BeamNG data.
 
-<img src="media/demo_gifs/demo.gif" alt="Lane Detection and Keeping Demo (v3)" width="600" height="337" />
+<img src="media/demo_gifs/demo.gif" alt="Lane Detection and Keeping Demo (v3)" width="403" height="358" />
 
 **Full Demo (recommended):** [Watch the full video here](https://youtu.be/86T5Wf502rc)
 
@@ -177,21 +177,11 @@ Watch the Emergency Braking System (AEB) in action with real-time radar filterin
 ---
 
 ### Multi-Lane Detection Stress Testing
-Evaluation of the previous (hybrid UFLD + classical CV) multi-lane perception pipeline across various environmental edge cases, including high-glare transitions, low-light tunnels, and heavy atmospheric fog:
+Evaluation of the previous (hybrid UFLD + classical CV) multi-lane perception pipeline, since superseded by the UFLDv2-only pipeline (fine-tuning is planned for the hard cases), across various environmental edge cases, including high-glare transitions, low-light tunnels, and heavy atmospheric fog:
 
 <img src="media/demo_gifs/multi-lane.gif" alt="Multi-Lane Detection Stress Testing" width="600" height="337" />
 
 **Extended Demo:** [Watch the full video here](https://youtu.be/IvmJ01pYCSE)
-
-<!--
----
-
-### Blind Spot Detection (BSD)
-See the Blind Spot Detection (BSD) system in action using radar data to identify vehicles in the blind spot:
-<img src="media/demo_gifs/bsd_demo.gif" alt="Blind Spot Detection Demo" width="600" height="337" />
-**Extended Demo:** [Watch the full video here](https://www.youtube.com/watch?v=Z8Y2-MpmrRg)
-
--->
 
 ---
 

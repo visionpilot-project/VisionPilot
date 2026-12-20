@@ -8,13 +8,13 @@ flowchart TB
     S1["1. Step Simulation<br/>beamng.control.step(10)"]:::step
     S2["2. Poll Sensors & Vehicle State<br/>Camera RGB · Vehicle Speed & Pose<br/>Front & Rear Radars · LiDAR (optional)"]:::step
 
-    S3["3. Sequential Perception (Frame-Skip Gated)<br/>Object / TL / Sign YOLO → Detections<br/>CV Lane (uses cached ufld_mask) → Lane Metrics<br/>UFLDv2 → Refreshes ufld_mask for Next Tick"]:::proc
+    S3["3. Sequential Perception (Frame-Skip Gated)<br/>Object / TL / Sign YOLO → Detections<br/>UFLDv2 → Lane Points → Ground-Plane Fit → Lane Center"]:::proc
 
-    CACHE[("Tick State Cache<br/>last_center_coeffs · lane_lost_ticks<br/>last_deviation · last_ufld_mask")]:::state
+    CACHE[("Tick State Cache<br/>last_center_coeffs · lane_lost_ticks<br/>last_deviation")]:::state
 
     subgraph S4["4. Control Arbitration"]
         direction LR
-        LAT["Lateral Control<br/>MPC (delta, accel) if lane valid<br/>else Coast/Reset · PID (legacy)"]:::proc
+        LAT["Lateral Control<br/>MPC (delta, accel) if lane valid<br/>else Coast/Reset · PID (baseline)"]:::proc
         LON["Longitudinal Control<br/>Adaptive: Radar Front TTC → AEB Brake / Warn<br/>Cruise: accel_to_pedals (MPC) or Speed PID"]:::warn
     end
 
@@ -22,8 +22,8 @@ flowchart TB
 
     subgraph S6["6. Post-Step Outputs & Telemetry"]
         direction LR
-        LOG["MPCRunLog + Diagnostics<br/>CSV, Summary Plots, BEV PNGs"]:::proc
-        UI["OpenCV Windows<br/>CV Lanes + Combined Detections"]:::proc
+        LOG["MPCRunLog + Diagnostics<br/>CSV, Summary Plots, Rejected Fits"]:::proc
+        UI["OpenCV Windows<br/>UFLD Lane Overlay + Combined Detections"]:::proc
         BSD["Rear Radar BSD<br/>Left / Right Blind-Spot Warnings"]:::proc
         FG["Foxglove Bridge (Standby)<br/>Image, Control, Pose over WebSocket"]:::standby
     end

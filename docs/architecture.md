@@ -4,7 +4,7 @@
 
 **VisionPilot** is a modular autonomous driving and ADAS (Advanced Driver-Assistance Systems) stack built in Python and validated in the **BeamNG.tech** simulator.
 
-What started as a focused experiment in classical computer vision—detecting lane markings on static road images for one of my highschool classes, grew over a year of iteration into a full closed-loop driving pipeline. As the project moved into a live physics simulator, individual scripts evolved into distinct perception, sensor fusion, and control modules: combining deep learning models (YOLOv11, UFLDv2, Keras CNNs) with classical bird's-eye-view (BEV) geometry, radar-based Time-to-Collision (TTC) safety overrides, and Model Predictive Control (MPC).
+What started as a focused experiment in classical computer vision—detecting lane markings on static road images for one of my highschool classes, grew over a year of iteration into a full closed-loop driving pipeline. As the project moved into a live physics simulator, individual scripts evolved into distinct perception, sensor fusion, and control modules: combining deep learning models (YOLOv11, UFLDv2, Keras CNNs) with ground-plane lane geometry, radar-based Time-to-Collision (TTC) safety overrides, and Model Predictive Control (MPC).
 
 The primary goal of VisionPilot is **reliable, closed-loop highway driving in simulation**, serving as both a hands-on testbed for autonomous driving algorithms and a transparent engineering sandbox.
 
@@ -30,7 +30,7 @@ flowchart TD
     ORCH["Central Orchestrator<br/>simulation/beamng.py<br/>Sequential Loop · Model Loader · Frame-Skip"]:::core
 
     subgraph PERC["Perception (src/perception)"]
-        LANE["Lane Detection<br/>Hybrid UFLDv2 + CV BEV<br/>Multi-Lane + Plausibility Gate"]:::active
+        LANE["Lane Detection<br/>UFLDv2 Only + Ground-Plane Lane Fit<br/>Plausibility Gate"]:::active
         OBJ["Object Detection<br/>YOLO (Vehicles / Pedestrians)"]:::active
         TL["Traffic Light Detection<br/>Single-Stage YOLO"]:::active
         SIGN["Traffic Sign Pipeline<br/>YOLO Detect → Keras .h5 Classify"]:::active
@@ -44,13 +44,13 @@ flowchart TD
 
     subgraph CTRL["Control & Planning (src/control_planning)"]
         MPC["MPC Controller (Primary)<br/>Lateral δ + Longitudinal a"]:::active
-        PID["PID + LaneKeeper (Legacy)<br/>Selectable Fallback"]:::legacy
+        PID["PID + LaneKeeper (Baseline)<br/>Selectable Fallback"]:::legacy
         AEB["AEB / Cruise Arbitration<br/>TTC Override & Pedal Mapping"]:::active
     end
 
     subgraph OBS["Telemetry & Visualization"]
-        LOG["MPC Run Logger & Diagnostics<br/>CSV · Plots · Rejected BEV Frames"]:::active
-        CVWIN["OpenCV Debug Windows<br/>Lanes & Combined Detections"]:::active
+        LOG["MPC Run Logger & Diagnostics<br/>CSV · Plots · Rejected Lane Fits"]:::active
+        CVWIN["OpenCV Debug Windows<br/>UFLD Lane Overlay & Combined Detections"]:::active
         FG["Foxglove Bridge (Standby)<br/>WebSocket 3D / Telemetry Dashboard"]:::legacy
     end
 
@@ -90,9 +90,13 @@ VisionPilot is a configuration-driven setup (`config/*.yaml`), meaning the user 
 
 VisionPilot's perception stack is built around 4 core modules: Lane Detection, Object Detection, Traffic Light Detection, and Traffic Sign Detection & Classification.
 
-### Lane Detection (Hybrid UFLDv2 + Classical CV)
+### Lane Detection (UFLDv2 Only)
 
-For the lane detection I have chosen to go with a hybrid approach, combining a deep learning model (UFLDv2) with a classical computer vision approach. The deep learning model detects lane markings and outputs a mask which is fed into the same CV pipeline. The lane masks from both approaches get fed into `apply_thresholds_with_voting`, where pixel-level voting happens. The output mask is then BEV warped and cropped using a dynamic ROI based on the vehicle's speed. Using a multi-window sliding approach, the lane markings are finally detected and fitted with a polynomial. Using this approach, we can detect multiple lanes, which will aid lane change maneuvers in the future. The lane detection module also has a plausibility gate (`lane_coeffs_plausible`), which checks if the detected lanes are plausible, and if not, falls back to the last known good lane markings.
+Lane detection is handled entirely by UFLDv2 (ResNet-18). The model outputs lane line points for up to four slots relative to the vehicle: the left and right ego lane lines, plus the outer lines of the neighbouring lanes. Those image points are projected onto the road plane through a flat-road pinhole camera model (`GroundCamera`), and each ego line is fitted with a polynomial in metres (`LaneFitter`). The lane center polynomial is derived from both ego lines, or from a single line plus the remembered lane width if only one is visible. Fits are rejected if the lane width is out of range or the two lines are not parallel. The lane center is then passed through the plausibility gate (`lane_coeffs_plausible`), which checks if the detected lane is plausible, and if not, falls back to the last known good lane center before the MPC sees it. Since the outer lines are detected as well, multi-lane information remains available for future lane change maneuvers.
+
+The earlier classical CV pipeline (color thresholding, pixel-level voting, dynamic ROI, BEV warp and multi-window sliding search) has been removed. See [Key Design Decisions](#7-key-design-decisions--trade-offs) for why.
+
+**Fine-tuning on BeamNG:** UFLDv2 currently runs with the CULane pretrained weights, which struggle in some scenarios, especially low light and tunnels. The plan is to fine-tune the model on data from the BeamNG domain, instead of bringing classical CV back for those cases.
 
 ### Object Detection
 
@@ -122,18 +126,16 @@ flowchart LR
 
     CAM["Front Camera Frame<br/>RGB / BGR (camera.poll)"]:::input
 
-    subgraph LANE_PIPE["Hybrid Multi-Lane Pipeline (src/perception/lane_detection)"]
+    subgraph LANE_PIPE["UFLDv2-Only Lane Pipeline (src/perception/lane_detection)"]
         direction TB
-        UFLD["UFLDv2 (ResNet-18)<br/>ufld_culane_res18.pth<br/>(Cached Mask from Prev Tick)"]:::dl
-        THRESH["Thresholding + Voting<br/>apply_thresholds_with_voting<br/>(CV + UFLD Mask)"]:::cv
-        BEV["Dynamic ROI & BEV Warp<br/>get_src_points(speed, steer)<br/>perspective_warp"]:::cv
-        DASH["Dashed Gap Fill<br/>detect_lane_type + fill_dashed_lane_gaps"]:::cv
-        SLIDE["Multi-Lane Sliding Window<br/>detect_multiple_lanes (3 → 1 fallback)<br/>+ get_current_lane"]:::cv
-        METRICS["Curve & Offset Metrics<br/>center_coeffs (c0..c3)<br/>deviation, curvature_radius"]:::cv
+        UFLD["UFLDv2 (ResNet-18)<br/>ufld_culane_res18.pth<br/>(To Be Fine-Tuned on BeamNG)"]:::dl
+        PTS["Lane Points per Slot<br/>Outer L · Ego L · Ego R · Outer R"]:::cv
+        GROUND["Ground-Plane Projection<br/>GroundCamera.image_to_ground<br/>(Image Points → Road Metres)"]:::cv
+        FIT["Lane Line Fit<br/>LaneFitter.fit_line<br/>Polynomial in Metres"]:::cv
+        CENTER["Lane Center<br/>Both Ego Lines or One Line + Lane Width<br/>center_coeffs (c0..c3)"]:::cv
         GATE["Plausibility Gate (MPC)<br/>lane_coeffs_plausible<br/>Reject / Jump Diagnostics"]:::gate
 
-        UFLD -->|"ufld_mask"| THRESH
-        THRESH --> BEV --> DASH --> SLIDE --> METRICS --> GATE
+        UFLD --> PTS --> GROUND --> FIT --> CENTER --> GATE
     end
 
     subgraph OBJ_PIPE["Object Detection"]
@@ -155,7 +157,6 @@ flowchart LR
     OUT_DET["Combined Detections<br/>OpenCV Overlay / Future Planner"]:::out
 
     CAM --> UFLD
-    CAM --> THRESH
     CAM --> YOLO_OBJ
     CAM --> YOLO_TL
     CAM --> YOLO_SIGN
@@ -189,8 +190,8 @@ Radar AEB always overrides the MPC's throttle and brake commands if a collision 
 Every tick in [beamng.py](../simulation/beamng.py) follows a deterministic, sequential pipeline from simulation step to vehicle actuation:
 
 1. **Simulation Step & Sensor Polling:** BeamNGpy advances the physics engine, then the orchestrator polls the front RGB camera, vehicle state (speed, position, direction), and active radars (plus LiDAR if enabled).
-2. **Perception & State Caching:** Enabled perception modules run on their configured frame-skip intervals. To keep the controller fed on skipped frames—or when a detection is rejected—the loop maintains a tick state cache for the last valid lane coefficients, deviation, UFLD mask, and lost-lane count. Notably, the CV lane pipeline consumes the UFLD mask from the previous tick, and UFLDv2 refreshes it afterward for the next pass.
-3. **Control Arbitration & Actuation:** The active lateral controller (MPC or legacy PID) computes steering and target acceleration, while adaptive mode checks front radar TTC to override throttle and brake if a collision is imminent. If the lost-lane count exceeds the maximum threshold, MPC resets and the vehicle coasts. Final throttle, brake, and steering values are sent to BeamNG.
+2. **Perception & State Caching:** Enabled perception modules run on their configured frame-skip intervals. To keep the controller fed on skipped frames—or when a detection is rejected—the loop maintains a tick state cache for the last valid lane coefficients, deviation, and lost-lane count. UFLDv2 inference and the lane fit happen on the same tick, so there is no one-tick hand-off between a mask and a second pipeline anymore.
+3. **Control Arbitration & Actuation:** The active lateral controller (MPC, or the PID baseline) computes steering and target acceleration, while adaptive mode checks front radar TTC to override throttle and brake if a collision is imminent. If the lost-lane count exceeds the maximum threshold, MPC resets and the vehicle coasts. Final throttle, brake, and steering values are sent to BeamNG.
 4. **Telemetry, Logging & Visualization:** The Foxglove WebSocket bridge is also wired here for 3D and telemetry streaming, though it is currently on standby.
 
 ```mermaid
@@ -205,13 +206,13 @@ flowchart TB
     S1["1. Step Simulation<br/>beamng.control.step(10)"]:::step
     S2["2. Poll Sensors & Vehicle State<br/>Camera RGB · Vehicle Speed & Pose<br/>Front & Rear Radars · LiDAR (optional)"]:::step
 
-    S3["3. Sequential Perception (Frame-Skip Gated)<br/>Object / TL / Sign YOLO → Detections<br/>CV Lane (uses cached ufld_mask) → Lane Metrics<br/>UFLDv2 → Refreshes ufld_mask for Next Tick"]:::proc
+    S3["3. Sequential Perception (Frame-Skip Gated)<br/>Object / TL / Sign YOLO → Detections<br/>UFLDv2 → Lane Points → Ground-Plane Fit → Lane Center"]:::proc
 
-    CACHE[("Tick State Cache<br/>last_center_coeffs · lane_lost_ticks<br/>last_deviation · last_ufld_mask")]:::state
+    CACHE[("Tick State Cache<br/>last_center_coeffs · lane_lost_ticks<br/>last_deviation")]:::state
 
     subgraph S4["4. Control Arbitration"]
         direction LR
-        LAT["Lateral Control<br/>MPC (delta, accel) if lane valid<br/>else Coast/Reset · PID (legacy)"]:::proc
+        LAT["Lateral Control<br/>MPC (delta, accel) if lane valid<br/>else Coast/Reset · PID (baseline)"]:::proc
         LON["Longitudinal Control<br/>Adaptive: Radar Front TTC → AEB Brake / Warn<br/>Cruise: accel_to_pedals (MPC) or Speed PID"]:::warn
     end
 
@@ -219,8 +220,8 @@ flowchart TB
 
     subgraph S6["6. Post-Step Outputs & Telemetry"]
         direction LR
-        LOG["MPCRunLog + Diagnostics<br/>CSV, Summary Plots, BEV PNGs"]:::proc
-        UI["OpenCV Windows<br/>CV Lanes + Combined Detections"]:::proc
+        LOG["MPCRunLog + Diagnostics<br/>CSV, Summary Plots, Rejected Fits"]:::proc
+        UI["OpenCV Windows<br/>UFLD Lane Overlay + Combined Detections"]:::proc
         BSD["Rear Radar BSD<br/>Left / Right Blind-Spot Warnings"]:::proc
         FG["Foxglove Bridge (Standby)<br/>Image, Control, Pose over WebSocket"]:::standby
     end
@@ -240,11 +241,17 @@ flowchart TB
 
 ## 7. Key Design Decisions & Trade-offs
 
-### Hybrid Lane Detection vs. Either Or
+### UFLDv2-Only vs. Hybrid Lane Detection
 
-I chose to go with a hybrid approach for lane detection, since both approaches have their own strengths and weaknesses. The deep learning model can handle faint lane markings or shadows very well, but means the entire system has more moving parts and requires more compute. The classical CV approach is faster, but can be much harder to tune thresholds for and can easily fail from noise like a roadside bush or stray pixels. Combining both through pixel-level voting works well in practice and logically—if all methods agree on a pixel, it is genuinely a lane. The trade-off is having to maintain perspective calibration, voting thresholds, and a plausibility gate instead of relying on a single model.
+VisionPilot started with a hybrid approach and now uses UFLDv2 only. My original reasoning for the hybrid is kept below:
+
+> I chose to go with a hybrid approach for lane detection, since both approaches have their own strengths and weaknesses. The deep learning model can handle faint lane markings or shadows very well, but means the entire system has more moving parts and requires more compute. The classical CV approach is faster, but can be much harder to tune thresholds for and can easily fail from noise like a roadside bush or stray pixels. Combining both through pixel-level voting works well in practice and logically—if all methods agree on a pixel, it is genuinely a lane. The trade-off is having to maintain perspective calibration, voting thresholds, and a plausibility gate instead of relying on a single model.
+
+Honestly, this is something I should have done earlier. I was trying to hold onto classical CV for no good reason, and that was a mistake: it cost time for not-so-good results. That said, I wouldn't say I should have gone UFLD-only from the start, since building the CV pipeline taught me a lot about lane geometry, and that knowledge carried directly into the ground-plane lane fit that replaced it.
+
+Going UFLD-only removes the perspective calibration, color/voting thresholds and BEV tuning. UFLDv2 still struggles in some scenarios on its own, namely low light and tunnels, which is where the hybrid was supposed to help. Rather than bring CV back, the plan is to fine-tune UFLDv2 on the BeamNG domain. The plausibility gate and the MPC's lost-lane coasting remain as safety nets in the meantime.
 
 ### Frame-Skipping + State Caching vs. Every-Frame Inference
 
-Running heavy YOLO and UFLDv2 models on every single simulation tick would bog down the main loop and hurt responsiveness. Instead, VisionPilot uses frame-skipping flags so each detector only runs every few frames, while caching the last valid lane and mask outputs for the ticks in between. This keeps the control loop fast and responsive, with the trade-off that perception data can be a few ticks behind between refreshes.
+Running heavy YOLO and UFLDv2 models on every single simulation tick would bog down the main loop and hurt responsiveness. Instead, VisionPilot uses frame-skipping flags so each detector only runs every few frames, while caching the last valid lane outputs for the ticks in between. This keeps the control loop fast and responsive, with the trade-off that perception data can be a few ticks behind between refreshes.
 

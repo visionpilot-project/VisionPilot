@@ -7,18 +7,16 @@ flowchart LR
 
     CAM["Front Camera Frame<br/>RGB / BGR (camera.poll)"]:::input
 
-    subgraph LANE_PIPE["Hybrid Multi-Lane Pipeline (src/perception/lane_detection)"]
+    subgraph LANE_PIPE["UFLDv2-Only Lane Pipeline (src/perception/lane_detection)"]
         direction TB
-        UFLD["UFLDv2 (ResNet-18)<br/>ufld_culane_res18.pth<br/>(Cached Mask from Prev Tick)"]:::dl
-        THRESH["Thresholding + Voting<br/>apply_thresholds_with_voting<br/>(CV + UFLD Mask)"]:::cv
-        BEV["Dynamic ROI & BEV Warp<br/>get_src_points(speed, steer)<br/>perspective_warp"]:::cv
-        DASH["Dashed Gap Fill<br/>detect_lane_type + fill_dashed_lane_gaps"]:::cv
-        SLIDE["Multi-Lane Sliding Window<br/>detect_multiple_lanes (3 → 1 fallback)<br/>+ get_current_lane"]:::cv
-        METRICS["Curve & Offset Metrics<br/>center_coeffs (c0..c3)<br/>deviation, curvature_radius"]:::cv
+        UFLD["UFLDv2 (ResNet-18)<br/>ufld_culane_res18.pth<br/>(To Be Fine-Tuned on BeamNG)"]:::dl
+        PTS["Lane Points per Slot<br/>Outer L · Ego L · Ego R · Outer R"]:::cv
+        GROUND["Ground-Plane Projection<br/>GroundCamera.image_to_ground<br/>(Image Points → Road Metres)"]:::cv
+        FIT["Lane Line Fit<br/>LaneFitter.fit_line<br/>Polynomial in Metres"]:::cv
+        CENTER["Lane Center<br/>Both Ego Lines or One Line + Lane Width<br/>center_coeffs (c0..c3)"]:::cv
         GATE["Plausibility Gate (MPC)<br/>lane_coeffs_plausible<br/>Reject / Jump Diagnostics"]:::gate
 
-        UFLD -->|"ufld_mask"| THRESH
-        THRESH --> BEV --> DASH --> SLIDE --> METRICS --> GATE
+        UFLD --> PTS --> GROUND --> FIT --> CENTER --> GATE
     end
 
     subgraph OBJ_PIPE["Object Detection"]
@@ -40,7 +38,6 @@ flowchart LR
     OUT_DET["Combined Detections<br/>OpenCV Overlay / Future Planner"]:::out
 
     CAM --> UFLD
-    CAM --> THRESH
     CAM --> YOLO_OBJ
     CAM --> YOLO_TL
     CAM --> YOLO_SIGN
