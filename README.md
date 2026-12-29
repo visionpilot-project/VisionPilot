@@ -5,7 +5,9 @@
 # VisionPilot: Autonomous Driving Simulation, Computer Vision & Real-Time Perception (BeamNG.tech)
 
 <p align="center">
-  <img src="media/demo_gifs/combined_demos.gif" alt="Combined demo preview" width="560" />
+  <img src="media/demo_gifs/combined_demos_finetune.gif" alt="VisionPilot demo: fine-tuned UFLDv2 lane detection, Foxglove telemetry, traffic sign/light/object detection and radar AEB" width="640" />
+  <br />
+  <sub>Top left: fine-tuned UFLDv2 lane detection (day, night, tunnel) · Top right: Foxglove telemetry · Bottom left: traffic sign, light and object detection · Bottom right: radar AEB</sub>
 </p>
 
 ## Overview
