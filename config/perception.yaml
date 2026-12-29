@@ -2,7 +2,7 @@
 perception:
   lane_detection:
     ufld:
-      min_row_exist_frac: 0.5 # share of row anchors an ego line must be found on to count as detected
+      min_row_exist_frac: 0.2 # (stock: 0.5, fine-tune: 0.2)
       min_col_exist_frac: 0.25 # same for the outer lines (column anchors)
     # null = camera_front z position from sensors.yaml (assumes the vehicle origin is at road level).
     # Lateral distances scale with this height: if a known 3.5 m lane reads 3.8 m, the height is ~8% too high.

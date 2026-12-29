@@ -31,6 +31,9 @@ local_media/
 
 external/
 
+finetune_ufld/
+utils/
+
 training/
 simulation/perception_client.py
 
@@ -42,3 +45,5 @@ scripts/start_services.sh
 src/communication/
 src/mapping/
 tests/
+ufldv2/train.py
+ufldv2/test.py

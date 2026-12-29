@@ -107,7 +107,7 @@ def load_config():
     return beamng_config, scenarios_config, sensors_config, control, perception_config
 
 
-def sim_setup(map_name='west_coast_usa', scenario_type='highway', vehicle_name='q8_andronisk'):
+def sim_setup(map_name='italy', scenario_type='highway', vehicle_name='q8_andronisk'):
     """
     Setup BeamNG simulation, scenario, vehicle, spawn point and sensors.
     Args:

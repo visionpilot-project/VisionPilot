@@ -2,7 +2,7 @@ import sys
 import os
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from src.perception.lane_detection.ufld.main import UFLDv2Inference
-from config.config import MODELS_DIR
+from config.config import MODELS_DIR, UFLD_MODEL
 
 from pathlib import Path
 
@@ -15,7 +15,7 @@ def _get_ufld_model(ufld_cfg=None):
     global _ufld_model
     if _ufld_model is None:
         ufld_cfg = ufld_cfg or {}
-        model_path = MODELS_DIR / "ufld" / "ufld_culane_res18.pth"
+        model_path = UFLD_MODEL  # checkpoint is chosen in config/config.py
         config_path = Path(__file__).parent.parent.parent.parent / "ufldv2" / "configs" / "culane_res18.py"
 
         try:
