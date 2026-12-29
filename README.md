@@ -8,6 +8,9 @@
   <img src="media/demo_gifs/combined_demos_finetune.gif" alt="VisionPilot demo: fine-tuned UFLDv2 lane detection, Foxglove telemetry, traffic sign/light/object detection and radar AEB" width="640" />
   <br />
   <sub>Top left: fine-tuned UFLDv2 lane detection (day, night, tunnel) · Top right: Foxglove telemetry · Bottom left: traffic sign, light and object detection · Bottom right: radar AEB</sub>
+  <br />
+  <br/>
+  <a href="https://github.com/visionpilot-project/VisionPilot/releases/tag/v0.2.0-alpha">v0.2.0-alpha released</a>: fine-tuned UFLDv2 lane model and MPC control
 </p>
 
 ## Overview
@@ -84,9 +87,9 @@ python -m pip install -r requirements.txt
 
 ### 4. Download Pretrained Models
 
-Download the pretrained models for object detection, traffic light detection, traffic sign detection, and classification from the **[VisionPilot v0.1.0-alpha Release](https://github.com/visionpilot-project/VisionPilot/releases/tag/v0.1.0-alpha)**. Extract the downloaded model package into the `models` root folder with the following structure:
+Download the pretrained models for object detection, traffic light detection, traffic sign detection, and classification from the **[VisionPilot v0.2.0-alpha Release](https://github.com/visionpilot-project/VisionPilot/releases/tag/v0.2.0-alpha)**. Extract the downloaded model package into the `models` root folder with the following structure:
 
-> **Note:** Pretrained models are provided with the **v0.1.0-alpha release**. Download the `visionpilot-v0.1.0-models.zip` package from the release assets and extract its contents into the `models` folder.
+> **Note:** Pretrained models are provided with the **v0.2.0-alpha release**, including the BeamNG fine-tuned and the stock UFLDv2 lane weights. Download the `visionpilot-v0.2.0-models.zip` package from the release assets and extract its contents into the `models` folder.
 
 ```text
 models/
