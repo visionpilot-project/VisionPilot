@@ -14,78 +14,100 @@ def get_raw_points(radar_data):
     else:
         return []
 
-def process_frame(radar_front_sensor, radar_cfg, speed_kph):
+def process_frame(radar_front_sensor, radar_cfg):
     """
-    Process radar data for AEB and ACC.
-    Returns raw radar data for decision logic in main loop.
+    Poll the front radar and return the filtered points as (x, y, z, doppler_vel, rcs, metric).
+    x is forward from the sensor in meters, y sideways, z up.
     """
-    radar_data = radar_front_sensor.poll()
-    raw_points = get_raw_points(radar_data)
-    filtered_points = filter_radar(raw_points, radar_cfg)
-
-    converted_points = convert_to_xyz(filtered_points)
-
-    # Calculate metrics (logic to be implemented)
-    aeb_result = calculate_aeb(converted_points, speed_kph, radar_cfg)
-    acc_result = calculate_acc(converted_points, speed_kph, radar_cfg)
-
-    # Return combined result with raw data for beamng.py to make decisions
-    return {
-        'ttc': aeb_result.get('ttc', float('inf')),
-        'closest_distance': aeb_result.get('closest_distance', None),
-        'closest_velocity': aeb_result.get('closest_velocity', None),
-        'converted_points': converted_points,
-        'acc_adjustment': acc_result.get('throttle_adjustment', None)
-    }
+    raw_points = get_raw_points(radar_front_sensor.poll())
+    return convert_to_xyz(filter_radar(raw_points, radar_cfg))
 
 
-def calculate_aeb(converted_points, speed_kph, radar_cfg):
+class ForwardCollisionMonitor:
     """
-    Calculate AEB metrics (TTC, distance, velocity).
-    Logic to be implemented.
+    Follows the nearest object in the car's path and decides if AEB has to brake.
 
-    TTC = Relative Distance / Relative Velocity
-    Relative distance is the distance to the target
-    Relative velocity is the difference between ego vehicle speed and target speed
-    Relative velocity (Doppler velocity) is positive when the target is approaching, negative when receding.
-
+    The closing speed comes from how the measured distance changes over the last few ticks, not from the
+    Doppler value: it is not documented if BeamNG's Doppler velocity includes the ego motion.
+    The path is a straight corridor, so in tight curves it can pick up objects next to the road.
     """
-    min_dist = radar_cfg['aeb']['min_distance']
-    closest_point = None
 
-    for point in converted_points:
-        x, y, z, doppler_vel, _, _ = point
-        distance = np.sqrt(x**2 + y**2 + z**2) # Euclidean distance
-        if distance < min_dist:
-            min_dist = distance # Distance from ego vehicle to target
-            closest_point = point
-    if closest_point is not None:
-        _, _, _, doppler_vel, _, _ = closest_point
+    def __init__(self, radar_cfg, mount_height_m):
+        cfg = radar_cfg['aeb']
+        self.half_width = cfg['corridor_half_width']
+        self.min_height = cfg['min_target_height'] - mount_height_m  # relative to the radar
+        self.min_points = cfg['min_points']
+        self.ttc_partial = cfg['ttc_threshold']
+        self.ttc_full = cfg['ttc_full_brake']
+        self.full_brake_decel = cfg['full_brake_decel']
+        self.min_distance = cfg['min_distance']
+        self.partial_brake = cfg['partial_brake']
+        self.history = []  # (time, distance) of the current target
+        self.emergency = False
+        self.lost_ticks = 0
 
-        ego_speed_mps = speed_kph / 3.6
-        relative_velocity = ego_speed_mps - doppler_vel
+    def _target_distance(self, points):
+        """Forward distance to the nearest object in the corridor, None if it is clear."""
+        ahead = sorted(p[0] for p in points if p[0] > 0 and abs(p[1]) <= self.half_width and p[2] >= self.min_height)
+        # The n-th nearest point, so single stray returns do not count as an object
+        return ahead[self.min_points - 1] if len(ahead) >= self.min_points else None
 
-        ttc = min_dist / relative_velocity
-        return {
-            'ttc': ttc,
-            'closest_distance': min_dist,
-            'closest_velocity': doppler_vel
-        }
-    else:
-        return {
-            'ttc': float('inf'),
-            'closest_distance': None,
-            'closest_velocity': None
-        }
+    def _closing_speed(self):
+        """Slope of the distance history in m/s, positive when getting closer. 0 until there are two samples."""
+        if len(self.history) < 2:
+            return 0.0
+        t, d = np.array(self.history).T
+        t = t - t.mean()
+        return float(-np.sum(t * d) / np.sum(t * t))
 
-def calculate_acc(converted_points, speed_kph, radar_cfg):
-    """
-    Calculate ACC metrics (throttle adjustment).
-    Logic to be implemented.
-    """
-    return {
-        'throttle_adjustment': None
-    }
+    def update(self, points, speed_mps, t):
+        """
+        Args:
+            points: output of process_frame
+            speed_mps: ego speed
+            t: simulation time in seconds
+        Returns:
+            dict with distance (None if the path is clear), closing_speed, ttc, level and brake (0 to 1)
+        """
+        distance = self._target_distance(points)
+        if distance is None:
+            self.history = []
+            self.lost_ticks += 1
+            if self.emergency and self.lost_ticks <= 2:
+                # Do not let go of the brake because the radar missed the target for a moment
+                return {'distance': None, 'closing_speed': 0.0, 'ttc': float('inf'), 'level': 'emergency', 'brake': 1.0}
+            self.emergency = False
+            return {'distance': None, 'closing_speed': 0.0, 'ttc': float('inf'), 'level': 'none', 'brake': 0.0}
+
+        self.lost_ticks = 0
+
+        if self.history:
+            dt = t - self.history[-1][0]
+            change = distance - self.history[-1][1]
+            # A bigger jump than any real motion means that this is a different object
+            if change < -((speed_mps + 25.0) * dt + 1.0) or change > 25.0 * dt + 1.0:
+                self.history = []
+        self.history = (self.history + [(t, distance)])[-3:]
+
+        closing = self._closing_speed()
+        if closing > 0.5:
+            ttc = distance / closing
+            needed_decel = closing ** 2 / (2.0 * max(distance - 2.0, 0.1))  # to stop closing in 2 m before the target
+            if ttc <= self.ttc_full or needed_decel >= self.full_brake_decel:
+                self.emergency = True
+        else:
+            ttc = float('inf')
+            if len(self.history) > 1:
+                self.emergency = False
+
+        # Once full braking has started it is held until the gap stops shrinking
+        if self.emergency:
+            level, brake = 'emergency', 1.0
+        elif ttc <= self.ttc_partial or distance <= self.min_distance:
+            level, brake = 'partial', self.partial_brake
+        else:
+            level, brake = 'none', 0.0
+        return {'distance': distance, 'closing_speed': closing, 'ttc': ttc, 'level': level, 'brake': brake}
 
 
 def convert_to_xyz(points):

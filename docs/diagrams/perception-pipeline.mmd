@@ -9,7 +9,7 @@ flowchart LR
 
     subgraph LANE_PIPE["UFLDv2-Only Lane Pipeline (src/perception/lane_detection)"]
         direction TB
-        UFLD["UFLDv2 (ResNet-18)<br/>ufld_culane_res18.pth<br/>(To Be Fine-Tuned on BeamNG)"]:::dl
+        UFLD["UFLDv2 (ResNet-18)<br/>ufld_beamng_res18.pth<br/>(Fine-Tuned on BeamNG)"]:::dl
         PTS["Lane Points per Slot<br/>Outer L · Ego L · Ego R · Outer R"]:::cv
         GROUND["Ground-Plane Projection<br/>GroundCamera.image_to_ground<br/>(Image Points → Road Metres)"]:::cv
         FIT["Lane Line Fit<br/>LaneFitter.fit_line<br/>Polynomial in Metres"]:::cv

@@ -10,7 +10,6 @@ sys.path.insert(0, os.path.join(ROOT, 'src'))
 
 from control_planning.lateral_control.pid_controller import PIDController, LaneKeepingController
 from control_planning.lateral_control.mpc_controller import MPCController, lane_coeffs_plausible
-from utils.mpc_logger import MPCRunLog
 
 from beamngpy import BeamNGpy, Scenario, Vehicle
 from beamngpy.sensors import Camera, Lidar, Radar, GPS, AdvancedIMU
@@ -47,7 +46,7 @@ from src.perception.lane_detection.main import process_frame_ufld
 from src.perception.lane_detection.lane_fit import GroundCamera, LaneFitter, draw_lane_overlay
 
 from src.sensor_fusion.lidar.main import process_frame as lidar_process_frame
-from src.sensor_fusion.radar.main import process_frame as radar_process_frame
+from src.sensor_fusion.radar.main import ForwardCollisionMonitor, process_frame as radar_process_frame
 from src.sensor_fusion.radar.main import process_bsd_frame as radar_bsd_process
 
 from simulation.foxglove_integration.bridge_instance import bridge
@@ -349,11 +348,6 @@ def get_vehicle_speed(vehicle):
     return speed_mps, speed_kph, position, direction
 
 
-def radar_aeb_acc(radar_front, perception_cfg, speed_kph):
-    radar_cfg = perception_cfg['radar']
-    radar_result = radar_process_frame(radar_front, radar_cfg, speed_kph)
-    return radar_result
-
 def radar_bsd(radar_left, radar_right, perception_cfg):
     """
     Check left and right blind spots using rear radars.
@@ -479,7 +473,7 @@ def main():
     try:
         for radar_name, radar in radars.items():
             try:
-                radar_test = radar_name.poll()
+                radar_test = radar.poll()
                 print(f"[Radar] {radar_name} working: {type(radar_test)}")
             except Exception as e:
                 print(f"[Radar] {radar_name} error: {e}")
@@ -543,6 +537,14 @@ def main():
     speed_control_mode = control_cfg['speed_control_mode']
     print(f"[Main] Speed control mode: {speed_control_mode}")
 
+    # AEB runs with every controller and speed mode, on top of whatever throttle and brake they ask for
+    radar_front = radars.get('radar_front')
+    aeb_enabled = perception_cfg['radar']['aeb'].get('enabled', True) and radar_front is not None
+    radar_height_m = sensors_config[vehicle_model]['radar_front']['pos'][2]
+    collision_monitor = ForwardCollisionMonitor(perception_cfg['radar'], radar_height_m)
+    sim_time = 0.0
+    print(f"[Main] AEB: {'on' if aeb_enabled else 'off'}")
+
     frame_count = 0
 
     # Lane state shared by both controllers
@@ -577,9 +579,6 @@ def main():
         mpc_u_prev = (0.0, 0.0)  # (a, delta) applied on the previous tick, rad
         delta = 0.0
         set_speed_mps = set_speed_kph / 3.6
-        mpc_log = MPCRunLog()  # saved as CSV + PNG when the run ends
-    else:
-        mpc_log = None
     try:
         step_i = 0
         while True:
@@ -588,6 +587,7 @@ def main():
             try:
                 step_start = time.perf_counter()
                 beamng.control.step(10)
+                sim_time += SIM_DT
                 print(f"[TIMING] sim step: {(time.perf_counter()-step_start)*1000:.1f}ms")
             except Exception as e:
                 print(f"[Main] Simulation step error: {e}")
@@ -692,16 +692,12 @@ def main():
                 traceback.print_exc()
                 continue
 
-            mpc_solve_ms = np.nan
-            mpc_success = np.nan
             if controller_type == 'mpc':
                 if last_center_coeffs is not None and lane_lost_ticks <= mpc_cfg['lane_gate']['max_lost_frames']:
                     mpc_result = mpc.update(last_center_coeffs, speed_mps, set_speed_mps, u_prev=mpc_u_prev)
                     mpc_accel = mpc_result['a']
                     delta = mpc_result['delta']
                     mpc_u_prev = (mpc_accel, delta)
-                    mpc_solve_ms = mpc_result['solve_time'] * 1000.0
-                    mpc_success = float(mpc_result['success'])
                     # rad -> normalized BeamNG steering
                     steering = float(np.clip(mpc_cfg['steering_sign'] * delta / mpc_cfg['max_steer_rad'], -1.0, 1.0))
                 else:
@@ -717,46 +713,27 @@ def main():
             throttle = 0.0
             brake = 0.0
 
-            if speed_control_mode == 'adaptive':
+            # Front radar, shared by AEB and ACC
+            radar_result = None
+            if radar_front is not None and (aeb_enabled or speed_control_mode == 'adaptive'):
                 try:
-                    radar_front = radars.get('radar_front', None)
-                    radar_result = radar_aeb_acc(radar_front, perception_cfg, speed_kph)
-
-                    ttc = radar_result.get('ttc', float('inf'))
-                    closest_distance = radar_result.get('closest_distance', float('inf'))
-                    closest_velocity = radar_result.get('closest_velocity', float('inf'))
-
-                    if ttc <= 1.0:
-                        # full braking
-                        print(f"[AEB] EMERGENCY BRAKING: TTC {ttc:.2f}s, Distance {closest_distance:.2f}m")
-                        throttle = 0.0
-                        brake = 1.0
-                    elif ttc <= 3.0:
-                        # medium braking
-                        print(f"[AEB] MEDIUM BRAKING: TTC {ttc:.2f}s, Distance {closest_distance:.2f}m")
-                        throttle = 0.0
-                        brake = 0.3
-                    elif closest_distance < 60.0:
-                        # ACC maintain time-gap behind lead vehicle
-                        desired_gap = 5.0 + 1.5 * speed_mps # 5m + 1.5s * speed
-                        gap_error = closest_distance - desired_gap
-                        lead_speed_kph = max(0.0, speed_kph + closest_velocity * 3.6)
-                        acc_target_kph = min(target_speed_kph, max(0.0, lead_speed_kph + 1.5 * gap_error))
-                        print(f"[ACC] Following: Dist {closest_distance:.1f}m (gap {desired_gap:.1f}m), Target {acc_target_kph:.1f} kph")
-                        throttle = cruise_control(acc_target_kph, speed_kph, speed_pid, SIM_DT)
-                        brake = 0.0
-                    else:
-                        # No object detected normal cruise control
-                        if controller_type == 'mpc':
-                            throttle, brake = accel_to_pedals(mpc_accel, mpc_cfg)
-                        else:
-                            throttle = cruise_control(target_speed_kph, speed_kph, speed_pid, SIM_DT)
-                            brake = 0.0
-                    
+                    radar_points = radar_process_frame(radar_front, perception_cfg['radar'])
+                    radar_result = collision_monitor.update(radar_points, speed_mps, sim_time)
                 except Exception as radar_e:
-                    print(f"[AEB] Radar processing error: {radar_e}")
-                    throttle = cruise_control(target_speed_kph, speed_kph, speed_pid, SIM_DT)
-                    brake = 0.0
+                    print(f"[AEB] Radar processing error, no AEB this tick: {radar_e}")
+
+            if speed_control_mode == 'adaptive':
+                acc_target_kph = target_speed_kph
+                if radar_result is not None and radar_result['distance'] is not None and radar_result['distance'] < 60.0:
+                    # ACC maintain time-gap behind lead vehicle
+                    lead_distance = radar_result['distance']
+                    desired_gap = 5.0 + 1.5 * speed_mps # 5m + 1.5s * speed
+                    gap_error = lead_distance - desired_gap
+                    lead_speed_kph = max(0.0, speed_kph - radar_result['closing_speed'] * 3.6)
+                    acc_target_kph = min(target_speed_kph, max(0.0, lead_speed_kph + 1.5 * gap_error))
+                    print(f"[ACC] Following: Dist {lead_distance:.1f}m (gap {desired_gap:.1f}m), Target {acc_target_kph:.1f} kph")
+                throttle = cruise_control(acc_target_kph, speed_kph, speed_pid, SIM_DT)
+                brake = 0.0
 
             elif speed_control_mode == 'cruise':
                 # Normal cruise control (no adaptive features)
@@ -779,6 +756,12 @@ def main():
                 throttle *= (1.0 - 0.3 * abs(steering))
                 throttle = float(np.clip(throttle, 0.0, 0.3))
             
+            # AEB has the last word on the pedals, steering stays with the lateral controller
+            if aeb_enabled and radar_result is not None and radar_result['brake'] > 0.0:
+                print(f"[AEB] {radar_result['level'].upper()} BRAKING: Distance {radar_result['distance']}, TTC {radar_result['ttc']:.2f}s")
+                throttle = 0.0
+                brake = max(brake, radar_result['brake'])
+
             #Application of the vehicle controls to BeamNG
 
             try:
@@ -787,19 +770,6 @@ def main():
                 print(f"[TIMING] vehicle control: {(time.perf_counter()-ctrl_start)*1000:.1f}ms")
             except Exception as e:
                 print(f"[Main] Error sending control to vehicle: {e}")
-
-            if mpc_log is not None:
-                mpc_log.add(
-                    t=frame_count * SIM_DT, v=speed_mps, v_ref=set_speed_mps, lane_lost_ticks=lane_lost_ticks,
-                    c0=last_center_coeffs[0] if last_center_coeffs is not None else None,
-                    c1=last_center_coeffs[1] if last_center_coeffs is not None else None,
-                    c2=last_center_coeffs[2] if last_center_coeffs is not None else None,
-                    c3=last_center_coeffs[3] if last_center_coeffs is not None else None,
-                    dev_bottom=None, dev_ahead=deviation_ahead,
-                    lane_width_geom=lane_meas['lane_width_m'] if lane_meas is not None else None,
-                    a=mpc_accel, delta=delta, steer=steering, throttle=throttle, brake=brake,
-                    solve_ms=mpc_solve_ms, success=mpc_success,
-                )
 
             # Display UFLD lane detection window
             if ufld_result is not None:
@@ -969,8 +939,6 @@ def main():
     except Exception as e:
         print(f"[Main] Error: {e}")
     finally:
-        if mpc_log is not None:
-            mpc_log.save()
         cv2.destroyAllWindows()
         # if 'perception_client' in locals():
         #     perception_client.shutdown()

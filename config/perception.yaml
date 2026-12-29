@@ -39,8 +39,15 @@ perception:
       min_azumith: -45
 
     aeb:
-      ttc_threshold: 2
-      min_distance: 5.0
+      enabled: true # works with every controller and speed mode
+      ttc_threshold: 2.0 # partial braking below this time to collision (s)
+      ttc_full_brake: 1.0 # full braking below this time to collision (s)
+      full_brake_decel: 5.0 # also brake fully when avoiding the target needs more than this (m/s^2)
+      partial_brake: 0.3 # brake pedal for partial braking
+      min_distance: 5.0 # keep braking while the target is closer than this (m)
+      corridor_half_width: 1.1 # objects further to the side are ignored (m)
+      min_target_height: 0.3 # lower returns are treated as road surface (m above the road)
+      min_points: 3 # returns needed to count as an object
     acc:
       target_time_gap: 30 # in meters
       Kp: 0.02

@@ -49,12 +49,9 @@ flowchart TD
     end
 
     subgraph OBS["Telemetry & Visualization"]
-        LOG["MPC Run Logger & Diagnostics<br/>CSV · Plots · Rejected Lane Fits"]:::active
         CVWIN["OpenCV Debug Windows<br/>UFLD Lane Overlay & Combined Detections"]:::active
-        FG["Foxglove Bridge (Standby)<br/>WebSocket 3D / Telemetry Dashboard"]:::legacy
+        FG["Foxglove Bridge (Standby)<br/>WebSocket 3D / Telemetry"]:::legacy
     end
-
-    DOCKER["perception_client.py<br/>Docker Microservices Aggregator (Set Aside)"]:::planned
 
     CFG --> ORCH
     BNG <-->|"Vehicle Actuators & State"| ORCH
@@ -66,10 +63,8 @@ flowchart TD
     FUSION --> CTRL
     CTRL -->|"throttle, brake, steering"| ORCH
 
-    ORCH --> LOG
     ORCH --> CVWIN
     ORCH -.->|"Optional / Standby"| FG
-    ORCH -.->|"Future Offload"| DOCKER
 
     style SIM fill:none,stroke:#000000,stroke-width:1.2px
     style PERC fill:none,stroke:#000000,stroke-width:1.2px
@@ -81,8 +76,6 @@ flowchart TD
 ## 2. System Architecture
 
 VisionPilot runs on a centralized sequential loop inside [beamng.py](../simulation/beamng.py), which orchestrates the simulation environment, sensor testing and polling, perception, sensor fusion, and control logic. Everything currently runs in a single main loop, but the architecture is designed to be modular and extensible, allowing for future features to be added or removed easily.
-
-For the moment, I have opted to keep the system this way instead of continuing to work on implementing a microservices architecture. Although it has many benefits, getting it to a working state would have taken away time to work on much more important things like MPC integration and perception improvements.
 
 VisionPilot is a configuration-driven setup (`config/*.yaml`), meaning the user can easily change sensor configurations, which perception models they want to run, and what weights they want to use for the MPC.
 
@@ -96,7 +89,7 @@ Lane detection is handled entirely by UFLDv2 (ResNet-18). The model outputs lane
 
 The earlier classical CV pipeline (color thresholding, pixel-level voting, dynamic ROI, BEV warp and multi-window sliding search) has been removed. See [Key Design Decisions](#7-key-design-decisions--trade-offs) for why.
 
-**Fine-tuning on BeamNG:** UFLDv2 currently runs with the CULane pretrained weights, which struggle in some scenarios, especially low light and tunnels. The plan is to fine-tune the model on data from the BeamNG domain, instead of bringing classical CV back for those cases.
+**Fine-tuning on BeamNG:** The CULane pretrained weights struggle in some scenarios, especially low light and tunnels. UFLDv2 was therefore fine-tuned on BeamNG footage with labels generated from the road network, and these weights are now the default. See the [README](../README.md#ufldv2-fine-tuning-on-beamng) for the results and what is not solved yet.
 
 ### Object Detection
 
@@ -128,7 +121,7 @@ flowchart LR
 
     subgraph LANE_PIPE["UFLDv2-Only Lane Pipeline (src/perception/lane_detection)"]
         direction TB
-        UFLD["UFLDv2 (ResNet-18)<br/>ufld_culane_res18.pth<br/>(To Be Fine-Tuned on BeamNG)"]:::dl
+        UFLD["UFLDv2 (ResNet-18)<br/>ufld_beamng_res18.pth<br/>(Fine-Tuned on BeamNG)"]:::dl
         PTS["Lane Points per Slot<br/>Outer L · Ego L · Ego R · Outer R"]:::cv
         GROUND["Ground-Plane Projection<br/>GroundCamera.image_to_ground<br/>(Image Points → Road Metres)"]:::cv
         FIT["Lane Line Fit<br/>LaneFitter.fit_line<br/>Polynomial in Metres"]:::cv
@@ -174,7 +167,9 @@ flowchart LR
 
 ## 4. Sensor Processing & Safety
 
-This is probably the area where the most progress and improvement can be done for VisionPilot. Right now, the system performs **single-sensor safety arbitration** rather than true multi-sensor fusion: we use the front radar independently to compute Time-to-Collision (TTC) for Automatic Emergency Braking (and soon Adaptive Cruise Control), overriding MPC throttle and brake commands when a collision is imminent.
+This is probably the area where the most progress and improvement can be done for VisionPilot. Right now, the system performs **single-sensor safety arbitration** rather than true multi-sensor fusion: we use the front radar independently for Automatic Emergency Braking, overriding the MPC throttle and brake commands when a collision is imminent.
+
+AEB follows the nearest object in a straight corridor in front of the car and gets the closing speed from how its distance changes between ticks. It brakes partially below a Time-to-Collision (TTC) of 2 s, and fully below 1 s or when avoiding the object needs more than 5 m/s^2 of deceleration. The thresholds are in `config/perception.yaml`. Since the corridor is straight, objects next to the road can trigger it in tight curves, and an object ahead can be missed there.
 
 Combining multiple sensors (front/rear radars, LiDAR, and camera detections) into a shared representation of the environment—such as using the 2 rear radars for blind spot detection and LiDAR for 3D object detection—is planned for future iterations.
 
@@ -183,7 +178,7 @@ Combining multiple sensors (front/rear radars, LiDAR, and camera detections) int
 The control side of VisionPilot has seen the most amount of progress and improvements—from further tuning of the [PID controller](../src/control_planning/lateral_control/pid_controller.py), to now switching over to a [Model Predictive Control (MPC)](../src/control_planning/lateral_control/mpc_controller.py) approach. Although the lane detection would be good enough, the PID controller was always a point of failure, from oscillations to overshooting, or just not being able to follow the lane markings at all. It also wasn't "smart" by any means. MPC handles coupled lateral and longitudinal dynamics much better than PID, though it introduces its own challenges—including model accuracy, computational overhead, constraint selection, and weight tuning. It also gives VisionPilot a foundation for future improvements like lane change maneuvers and traffic avoidance.
 From just using baseline MPC weights and configs, there has already been huge improvements in the control side of VisionPilot. I was initially hesitant to implement something I dont truly understand, so I waited until I had a good understanding of how MPC works, and how to tune it.
 
-Radar AEB always overrides the MPC's throttle and brake commands if a collision is iminent, and will apply appropriate braking. Additionally if lanes are lost for too long, instead of keeping acceleration the system goes into coasting mode.
+Radar AEB runs with both controllers and in every speed control mode. It overrides the throttle and brake commands if a collision is imminent, while steering stays with the controller. Adaptive Cruise Control only works with the PID controller for now. Additionally if lanes are lost for too long, instead of keeping acceleration the system goes into coasting mode.
 
 ## 6. Data Flow & Telemetry
 
@@ -191,7 +186,7 @@ Every tick in [beamng.py](../simulation/beamng.py) follows a deterministic, sequ
 
 1. **Simulation Step & Sensor Polling:** BeamNGpy advances the physics engine, then the orchestrator polls the front RGB camera, vehicle state (speed, position, direction), and active radars (plus LiDAR if enabled).
 2. **Perception & State Caching:** Enabled perception modules run on their configured frame-skip intervals. To keep the controller fed on skipped frames—or when a detection is rejected—the loop maintains a tick state cache for the last valid lane coefficients, deviation, and lost-lane count. UFLDv2 inference and the lane fit happen on the same tick, so there is no one-tick hand-off between a mask and a second pipeline anymore.
-3. **Control Arbitration & Actuation:** The active lateral controller (MPC, or the PID baseline) computes steering and target acceleration, while adaptive mode checks front radar TTC to override throttle and brake if a collision is imminent. If the lost-lane count exceeds the maximum threshold, MPC resets and the vehicle coasts. Final throttle, brake, and steering values are sent to BeamNG.
+3. **Control Arbitration & Actuation:** The active lateral controller (MPC, or the PID baseline) computes steering and target acceleration, then AEB checks the front radar and overrides throttle and brake if a collision is imminent. If the lost-lane count exceeds the maximum threshold, MPC resets and the vehicle coasts. Final throttle, brake, and steering values are sent to BeamNG.
 4. **Telemetry, Logging & Visualization:** The Foxglove WebSocket bridge is also wired here for 3D and telemetry streaming, though it is currently on standby.
 
 ```mermaid
@@ -213,14 +208,13 @@ flowchart TB
     subgraph S4["4. Control Arbitration"]
         direction LR
         LAT["Lateral Control<br/>MPC (delta, accel) if lane valid<br/>else Coast/Reset · PID (baseline)"]:::proc
-        LON["Longitudinal Control<br/>Adaptive: Radar Front TTC → AEB Brake / Warn<br/>Cruise: accel_to_pedals (MPC) or Speed PID"]:::warn
+        LON["Longitudinal Control<br/>Cruise: accel_to_pedals (MPC) or Speed PID<br/>Adaptive: Radar Gap → Speed PID<br/>AEB: Front Radar overrides Throttle / Brake"]:::warn
     end
 
     S5["5. Vehicle Actuation<br/>vehicle.control(throttle, brake, steering)"]:::step
 
     subgraph S6["6. Post-Step Outputs & Telemetry"]
         direction LR
-        LOG["MPCRunLog + Diagnostics<br/>CSV, Summary Plots, Rejected Fits"]:::proc
         UI["OpenCV Windows<br/>UFLD Lane Overlay + Combined Detections"]:::proc
         BSD["Rear Radar BSD<br/>Left / Right Blind-Spot Warnings"]:::proc
         FG["Foxglove Bridge (Standby)<br/>Image, Control, Pose over WebSocket"]:::standby
@@ -249,7 +243,7 @@ VisionPilot started with a hybrid approach and now uses UFLDv2 only. My original
 
 Honestly, this is something I should have done earlier. I was trying to hold onto classical CV for no good reason, and that was a mistake: it cost time for not-so-good results. That said, I wouldn't say I should have gone UFLD-only from the start, since building the CV pipeline taught me a lot about lane geometry, and that knowledge carried directly into the ground-plane lane fit that replaced it.
 
-Going UFLD-only removes the perspective calibration, color/voting thresholds and BEV tuning. UFLDv2 still struggles in some scenarios on its own, namely low light and tunnels, which is where the hybrid was supposed to help. Rather than bring CV back, the plan is to fine-tune UFLDv2 on the BeamNG domain. The plausibility gate and the MPC's lost-lane coasting remain as safety nets in the meantime.
+Going UFLD-only removes the perspective calibration, color/voting thresholds and BEV tuning. The stock UFLDv2 weights still struggled in low light and tunnels, which is where the hybrid was supposed to help. Rather than bring CV back, I fine-tuned UFLDv2 on the BeamNG domain. The plausibility gate and the MPC's lost-lane coasting remain as safety nets.
 
 ### Frame-Skipping + State Caching vs. Every-Frame Inference
 

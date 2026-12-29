@@ -56,9 +56,16 @@ A modular Python project for autonomous driving research and prototyping, built 
 
 ## Usage
 
+**Requirements:**
+
+- **BeamNG.tech** (tested with 0.38.5). This is the research version of BeamNG and needs its own license, the Steam version (BeamNG.drive) is not enough
+- **Python 3.10**
+- **NVIDIA GPU with CUDA**: the lane model does not run without it. Tested on an RTX 3070
+- About 2 GB of free space for the model download
+
 ### 1. Download BeamNG.tech
 
-First, download and install BeamNG.tech from the [official website](https://www.beamng.tech/). This is required to run the simulation environment.
+First, request a license and download BeamNG.tech from the [official website](https://www.beamng.tech/). Licenses are [free for students and academic staff](https://beamng.tech/blog/beamng-tech-for-academia), you apply with your academic email. BeamNG.tech is required to run the simulation environment.
 
 ### 2. Configure BeamNG Path
 
@@ -79,7 +86,19 @@ Advanced users can also customize `sensors.yaml` to adjust sensor parameters.
 
 ### 3. Install Python Dependencies
 
-From the repository root, install the required Python packages listed in `requirements.txt`:
+Use Python 3.10. Install PyTorch with CUDA first: on Windows, a plain `pip install` gives you the CPU version, and the lane model then fails to load. Pick the command for your CUDA version on the [PyTorch website](https://pytorch.org/get-started/locally/), for example for CUDA 12.6:
+
+```bash
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+```
+
+Check that PyTorch sees your GPU, this should print `True`:
+
+```bash
+python -c "import torch; print(torch.cuda.is_available())"
+```
+
+Then install the remaining packages from the repository root:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -136,17 +155,18 @@ Both files are in the latest [release](https://github.com/visionpilot-project/Vi
 
 Navigate to the `scripts` directory and run the startup script:
 
+Windows (PowerShell), using the `.bat` script:
+
+```powershell
+cd scripts
+.\start_simulation.bat
+```
+
 Linux/macOS:
 
 ```bash
 cd scripts
 ./start_simulation.sh
-```
-
-Windows Powershell:
-```bash
-cd scripts
-start_simulation.bat
 ```
 
 The simulation will initialize BeamNG.tech, load the perception models, and begin streaming sensor data and AI predictions in real-time.
@@ -345,54 +365,6 @@ The vehicle is equipped with a comprehensive multi-sensor suite for autonomous p
 
 > Configuration files are located in the `/config` directory:
 
-<details>
-<summary>Planned Microservices Architecture (Click to expand)</summary>
-
-## Microservices Architecture
-
-> **Note:** The microservices architecture is documented below as the intended design. **Currently, for active development and rapid iteration, all perception models run locally in-process** (bypassing Docker containers and the aggregator). This allows faster prototyping and validation of the complete pipeline. The containerized microservices will be re-integrated once the core perception, sensor fusion, and control systems are finalized and validated.
-
-VisionPilot is designed to use a **containerized microservices architecture** where each perception task runs as an independent Flask service, orchestrated by a central Aggregator:
-
-### Service Stack (Intended Design)
-
-| Service | Port | Function | Model/Framework |
-|---------|------|----------|-----------------|
-| **Object Detection** | 5777 | Vehicle, pedestrian, cyclist detection | YOLOv11 |
-| **Traffic Light Detection** | 6777 | Traffic light detection & state classification | YOLOv11 |
-| **Sign Detection** | 7777 | Traffic sign detection | YOLOv11 |
-| **Sign Classification** | 8777 | Traffic sign type classification | CNN |
-
-### Data Flow
-
-```
-BeamNG Simulation Loop
-    ↓
-PerceptionClient.process_frame()
-    ↓
-Aggregator (concurrent orchestration)
-    ├─→ Object Detection (5777)
-    ├─→ Traffic Light (6777)
-    ├─→ Sign Detection (7777)
-    ├─→ Sign Classification (8777)
-    ↓
-Merge all responses
-    ↓
-Return unified AggregationResult
-    ↓
-Extract individual results + visualize
-```
-
-### Benefits
-
-**Concurrency**: All services run in parallel (ThreadPoolExecutor)  
-**Modularity**: Add/remove services without modifying BeamNG code  
-**Scalability**: Easy horizontal scaling with container orchestration  
-**Fault Tolerance**: Individual service failures don't break the pipeline  
-**Reusability**: Services can be used independently or together
-
-</details>
-
 ## Roadmap
 
 ### Legend
@@ -484,19 +456,10 @@ Extract individual results + visualize
 - [x] Modular YAML configuration system
 - [x] Real-time drive logging and telemetry
 
-> **Note:** Considering moving away from Foxglove entirely to build a custom dashboard. Not a priority at this time.
-
 - [ ] Spatial & Path Visualization
   - [ ] 🔥 Birds-Eye View (BEV)
   - [ ] Map & Real Time Perception Overlay
   - [ ] Trajectory & Path Plan Overlays in Foxglove
-
-### Deployment & Infrastructure
-
-- [ ] 💤💤 Microservices Architecture
-  - [ ] Containerize models with Docker
-  - [ ] Aggregator service for concurrent inference orchestration
-  - [ ] Message Broker (Redis)
 
 ### Meta & Documentation
 
@@ -507,7 +470,7 @@ Extract individual results + visualize
 - [ ] 💤 Documentation
 - [x] First release with pre-trained models
 - [x] Architecture Documentation (docs/architecture.md)
-- [x] Known Limitations Documentation (docs/known_limitations.md)
+- [x] Known Limitations Documentation (docs/engineering/known-limitations.md)
 - [x] Diagrams
 
 
@@ -525,7 +488,6 @@ For a detailed engineering breakdown of current constraints and bottlenecks, see
 
 - BeamNG.tech by [BeamNG GmbH](https://www.beamng.tech/)
 - Foxglove Studio for visualization
-- Docker & Docker Compose for containerization
 
 **Special Thanks:**
 

@@ -41,12 +41,9 @@ flowchart TD
 
     subgraph OBS["Telemetry & Visualization"]
         direction TB
-        LOG["MPC Run Logger & Diagnostics<br/>CSV · Plots · Rejected Lane Fits"]:::active
         CVWIN["OpenCV Debug Windows<br/>UFLD Lane Overlay & Combined Detections"]:::active
-        FG["Foxglove Bridge (Standby)<br/>WebSocket 3D / Telemetry Dashboard"]:::legacy
+        FG["Foxglove Bridge (Standby)<br/>WebSocket 3D / Telemetry"]:::legacy
     end
-
-    DOCKER["perception_client.py<br/>Docker Microservices Aggregator (Set Aside)"]:::planned
 
     CFG --> ORCH
     BNG <-->|"Vehicle Actuators & State"| ORCH
@@ -58,7 +55,5 @@ flowchart TD
     FUSION --> CTRL
     CTRL -->|"throttle, brake, steering"| ORCH
 
-    ORCH --> LOG
     ORCH --> CVWIN
     ORCH -.->|"Optional / Standby"| FG
-    ORCH -.->|"Future Offload"| DOCKER

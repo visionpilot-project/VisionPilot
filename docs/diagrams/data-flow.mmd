@@ -15,14 +15,13 @@ flowchart TB
     subgraph S4["4. Control Arbitration"]
         direction LR
         LAT["Lateral Control<br/>MPC (delta, accel) if lane valid<br/>else Coast/Reset · PID (baseline)"]:::proc
-        LON["Longitudinal Control<br/>Adaptive: Radar Front TTC → AEB Brake / Warn<br/>Cruise: accel_to_pedals (MPC) or Speed PID"]:::warn
+        LON["Longitudinal Control<br/>Cruise: accel_to_pedals (MPC) or Speed PID<br/>Adaptive: Radar Gap → Speed PID<br/>AEB: Front Radar overrides Throttle / Brake"]:::warn
     end
 
     S5["5. Vehicle Actuation<br/>vehicle.control(throttle, brake, steering)"]:::step
 
     subgraph S6["6. Post-Step Outputs & Telemetry"]
         direction LR
-        LOG["MPCRunLog + Diagnostics<br/>CSV, Summary Plots, Rejected Fits"]:::proc
         UI["OpenCV Windows<br/>UFLD Lane Overlay + Combined Detections"]:::proc
         BSD["Rear Radar BSD<br/>Left / Right Blind-Spot Warnings"]:::proc
         FG["Foxglove Bridge (Standby)<br/>Image, Control, Pose over WebSocket"]:::standby
