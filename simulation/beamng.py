@@ -13,7 +13,6 @@ from control_planning.lateral_control.mpc_controller import MPCController, lane_
 
 from beamngpy import BeamNGpy, Scenario, Vehicle
 from beamngpy.sensors import Camera, Lidar, Radar, GPS, AdvancedIMU
-from foxglove.schemas import Color
 
 from ultralytics import YOLO
 import tensorflow as tf
@@ -24,7 +23,6 @@ import numpy as np
 import time
 import math
 import cv2
-from scipy.spatial.transform import Rotation as R
 
 print("[Main] Loading local models...")
 # loaded models locally to bypass docker
@@ -49,7 +47,7 @@ from src.sensor_fusion.lidar.main import process_frame as lidar_process_frame
 from src.sensor_fusion.radar.main import ForwardCollisionMonitor, process_frame as radar_process_frame
 from src.sensor_fusion.radar.main import process_bsd_frame as radar_bsd_process
 
-from simulation.foxglove_integration.bridge_instance import bridge
+from simulation.foxglove_integration.foxglove_bridge import FoxgloveBridge, build_path
 
 logger = logging.getLogger(__name__)
 
@@ -66,18 +64,6 @@ def yaw_to_quat(yaw_deg):
     yaw = math.radians(yaw_deg)
     w = math.cos(yaw / 2)
     z = math.sin(yaw / 2)
-    return (0.0, 0.0, z, w)
-
-def yaw_rad_to_quaternion(yaw_rad):
-    """
-    Convert yaw angle in radians to a quaternion representation for vehicle orientation.
-    Args:
-        yaw_rad (float): Yaw angle in radians
-    Returns:
-        tuple: Quaternion (x, y, z, w)
-    """
-    w = math.cos(yaw_rad / 2)
-    z = math.sin(yaw_rad / 2)
     return (0.0, 0.0, z, w)
 
 def get_timestamp_ns():
@@ -523,7 +509,14 @@ def main():
     enable_sign_det = perception_flags.get('enable_sign_detection', True)
     enable_ufld = perception_flags.get('enable_ufld', True)
     enable_lidar_processing = perception_flags.get('enable_lidar_processing', False)
-    print(f"[Main] perception flags - ufld:{enable_ufld} obj:{enable_obj_det} tl:{enable_tl_det} sign:{enable_sign_det}")
+    print(f"[Main] perception flags - ufld:{enable_ufld} obj:{enable_obj_det} tl:{enable_tl_det} sign:{enable_sign_det} lidar:{enable_lidar_processing}")
+
+    # Foxglove is the main view. The server has to run in this process, messages do not cross over to another one.
+    vis_cfg = beamng_cfg.get('visualization', {})
+    show_opencv = vis_cfg.get('opencv_windows', False)
+    bridge = FoxgloveBridge(port=vis_cfg.get('foxglove_port', 8765))
+    if vis_cfg.get('foxglove', True):
+        bridge.start(sensors_config[vehicle_model], lane_camera)
 
     # Enable debug for steering PID to see terms
     lane_keeper = LaneKeepingController(control_cfg['lane_keeping'], debug=False)
@@ -600,13 +593,6 @@ def main():
                 continue
             
             img = np.array(images['colour'], dtype=np.uint8)
-
-            # Send camera image to Foxglove
-            try:
-                timestamp_ns = get_timestamp_ns()
-                bridge.send_camera_image(img, timestamp_ns, frame_id="camera")
-            except Exception as camera_send_e:
-                print(f"[Foxglove] Error sending camera image to Foxglove: {camera_send_e}")
 
             # Speed
             try:
@@ -692,11 +678,14 @@ def main():
                 traceback.print_exc()
                 continue
 
+            mpc_plan = None  # predicted states of this tick, only for the visualization
             if controller_type == 'mpc':
                 if last_center_coeffs is not None and lane_lost_ticks <= mpc_cfg['lane_gate']['max_lost_frames']:
                     mpc_result = mpc.update(last_center_coeffs, speed_mps, set_speed_mps, u_prev=mpc_u_prev)
                     mpc_accel = mpc_result['a']
                     delta = mpc_result['delta']
+                    if mpc_result['success']:
+                        mpc_plan = mpc_result['X']
                     mpc_u_prev = (mpc_accel, delta)
                     # rad -> normalized BeamNG steering
                     steering = float(np.clip(mpc_cfg['steering_sign'] * delta / mpc_cfg['max_steer_rad'], -1.0, 1.0))
@@ -772,14 +761,14 @@ def main():
                 print(f"[Main] Error sending control to vehicle: {e}")
 
             # Display UFLD lane detection window
-            if ufld_result is not None:
+            if show_opencv and ufld_result is not None:
                 ufld_disp = draw_lane_overlay(img_bgr, ufld_result, lane_meas, lane_camera)
                 ufld_disp = cv2.resize(ufld_disp, (0, 0), fx=0.5, fy=0.5)
                 cv2.imshow('UFLD Lane Detection', ufld_disp)
 
 
             # Draw and show Combined object detections window, only when a detector is enabled
-            if enable_obj_det or enable_tl_det or enable_sign_det:
+            if show_opencv and (enable_obj_det or enable_tl_det or enable_sign_det):
                 try:
                     img_bgr_for_obj = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
                     combined_img = draw_combined_detections(img_bgr_for_obj, sign_detections, object_detections, traffic_light_detections)
@@ -788,16 +777,7 @@ def main():
                 except Exception as draw_e:
                     print(f"[Object Detection] Error drawing detections: {draw_e}")
             
-            # Calculate vehicle yaw from direction
-            car_yaw = np.arctan2(-direction[1], -direction[0])
-            
-            lidar_offset = np.array([0.0, -0.35, 1.425])
-            car_quat = yaw_rad_to_quaternion(car_yaw)
-            rotation = R.from_quat([car_quat[0], car_quat[1], car_quat[2], car_quat[3]])
-            lidar_pos_in_map = rotation.apply(lidar_offset) + car_pos
-            lidar_yaw = car_yaw  # LiDAR has same yaw as vehicle
             filtered_points = None
-
             if enable_lidar_processing:
                 try:
                     lidar_lane_boundaries, filtered_points = lidar_process_frame(lidar, beamng=beamng, speed=speed_kph, debug_window=None, vehicle=vehicle, car_position=car_pos, car_direction=direction)
@@ -823,123 +803,54 @@ def main():
             except Exception as bsd_e:
                 print(f"[BSD] Processing error: {bsd_e}")
 
-            if cv2.waitKey(1) & 0xFF == ord('q'):
+            if show_opencv and cv2.waitKey(1) & 0xFF == ord('q'):
                 break
             frame_count += 1
             step_i += 1
 
-            try:
+            # Foxglove, everything from this tick carries the same timestamp
+            if bridge.running:
                 fox_start = time.perf_counter()
-                # Send vehicle control state (steering, throttle, brake)
                 timestamp_ns = get_timestamp_ns()
-                bridge.send_vehicle_control(
-                    timestamp_ns=timestamp_ns,
-                    speed_kph=speed_kph,
-                    steering=steering,
-                    throttle=throttle,
-                    brake=brake
-                )
-                print(f"[TIMING] foxglove send_vehicle_control: {(time.perf_counter()-fox_start)*1000:.1f}ms")
-            except Exception as control_send_e:
-                print(f"[Foxglove] Error sending vehicle control to Foxglove: {control_send_e}")
 
-            try:
-                # Send vehicle pose (PosesInFrame)
-                car_yaw = np.arctan2(-direction[1], -direction[0])
-                quat_x, quat_y, quat_z, quat_w = yaw_rad_to_quaternion(car_yaw)
-                timestamp_ns = get_timestamp_ns()
-                bridge.send_vehicle_pose(
-                    timestamp_ns=timestamp_ns,
-                    x=car_pos[0],
-                    y=car_pos[1],
-                    z=car_pos[2],
-                    quat_x=quat_x,
-                    quat_y=quat_y,
-                    quat_z=quat_z,
-                    quat_w=quat_w,
-                    frame_id="map"
-                )
-            except Exception as pose_send_e:
-                print(f"[Foxglove] Error sending vehicle pose to Foxglove: {pose_send_e}")
+                lane_lines = lane_meas['lines'] if lane_meas is not None else {}
+                lane_valid = last_center_coeffs is not None and lane_lost_ticks == 0
+                lane_end_m = max((fit['x_max'] for fit in lane_lines.values()), default=0.0)
+                path = build_path(last_center_coeffs if lane_valid else None, mpc_plan, lane_end_m)
 
-            try:
-                # Publish complete TF tree (map - base_link - lidar_top)
-                car_yaw = np.arctan2(-direction[1], -direction[0])
-                quat_x, quat_y, quat_z, quat_w = yaw_rad_to_quaternion(car_yaw)
-                timestamp_ns = get_timestamp_ns()
-                bridge.send_tf_tree(
-                    timestamp_ns=timestamp_ns,
-                    x=car_pos[0],
-                    y=car_pos[1],
-                    z=car_pos[2],
-                    quat_x=quat_x,
-                    quat_y=quat_y,
-                    quat_z=quat_z,
-                    quat_w=quat_w
-                )
-            except Exception as tf_send_e:
-                print(f"[Foxglove] Error publishing TF tree to Foxglove: {tf_send_e}")
+                detections = [
+                    {'bbox': d['bbox'], 'class': d['class'], 'confidence': d['confidence'], 'type': 'vehicle'}
+                    for d in object_detections
+                ] + [
+                    {'bbox': d['bbox'], 'class': d.get('classification', 'Sign'),
+                     'confidence': d.get('classification_confidence', 0.0), 'type': 'sign'}
+                    for d in sign_detections
+                ] + [
+                    {'bbox': d['bbox'], 'class': d.get('class', 'Traffic Light'),
+                     'confidence': d.get('confidence', 0.0), 'type': 'traffic_light'}
+                    for d in traffic_light_detections
+                ]
 
-            try:
-                # Send LiDAR point cloud
+                if car_pos is not None and direction is not None:
+                    bridge.send_ego(timestamp_ns, car_pos, direction, vehicle.state.get('up', (0.0, 0.0, 1.0)))
+                bridge.send_vehicle_control(timestamp_ns, speed_kph, steering, throttle, brake)
+                bridge.send_lanes(timestamp_ns, lane_lines)
+                bridge.send_path(timestamp_ns, path)
                 if filtered_points is not None and len(filtered_points) > 0:
-                    timestamp_ns = get_timestamp_ns()
-                    
-                    bridge.send_lidar(
-                        filtered_points,
-                        timestamp_ns=timestamp_ns,
-                        frame_id="map"
-                    )
-            except Exception as lidar_send_e:
-                print(f"[Foxglove] Error sending LiDAR to Foxglove: {lidar_send_e}")
-
-            try:
-                timestamp_ns = get_timestamp_ns()
-                all_detections = []
-                
-                for detection in object_detections:
-                    all_detections.append({
-                        'bbox': detection['bbox'],
-                        'class': detection['class'],
-                        'confidence': detection['confidence'],
-                        'type': 'vehicle'
-                    })
-                
-                for sign_det in sign_detections:
-                    all_detections.append({
-                        'bbox': sign_det['bbox'],
-                        'class': sign_det.get('classification', 'Sign'),
-                        'confidence': sign_det.get('classification_confidence', 0.0),
-                        'type': 'sign'
-                    })
-                
-                for tl_det in traffic_light_detections:
-                    all_detections.append({
-                        'bbox': tl_det['bbox'],
-                        'class': tl_det.get('class', 'Traffic Light'),
-                        'confidence': tl_det.get('confidence', 0.0),
-                        'type': 'traffic_light'
-                    })
-                
-                if all_detections:
-                    bridge.send_2d_detections(all_detections, timestamp_ns, image_width=1280, image_height=720)
-                    
-                    bridge.send_2d_detections_as_3d(
-                        all_detections,
-                        timestamp_ns,
-                        camera_pos=car_pos + np.array([0, -1.3, 1.4]),
-                        camera_dir=direction,
-                        frame_id="map"
-                    )
-            except Exception as det_send_e:
-                print(f"[Foxglove] Error sending detections: {det_send_e}")
+                    bridge.send_lidar(timestamp_ns, filtered_points)
+                bridge.send_camera_image(timestamp_ns, img_bgr)
+                bridge.send_2d_detections(timestamp_ns, detections)
+                bridge.send_lane_overlay(timestamp_ns, lane_lines, path, lane_camera, img_bgr.shape)
+                print(f"[TIMING] foxglove: {(time.perf_counter()-fox_start)*1000:.1f}ms")
 
     except KeyboardInterrupt:
         print("Interrupted by user")
     except Exception as e:
         print(f"[Main] Error: {e}")
     finally:
-        cv2.destroyAllWindows()
+        bridge.stop()
+        if show_opencv:
+            cv2.destroyAllWindows()
         # if 'perception_client' in locals():
         #     perception_client.shutdown()
         beamng.close()

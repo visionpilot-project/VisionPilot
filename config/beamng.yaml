@@ -5,16 +5,21 @@ simulation:
   deterministic_fps: 60
 
 perception:
-  enable_object_detection: false
-  enable_traffic_light_detection: false
-  enable_sign_detection: false
+  enable_object_detection: true
+  enable_traffic_light_detection: true
+  enable_sign_detection: true
   enable_ufld: true
-  enable_lidar_processing: false
+  enable_lidar_processing: true
 
   object_detection_frame_skip: 6
   traffic_light_detection_frame_skip: 6
   sign_detection_frame_skip: 10
   ufld_frame_skip: 1 # UFLD is the only lane source, so it runs every frame
+
+visualization:
+  foxglove: true # live view, open ws://localhost:<foxglove_port> in Lichtblick or Foxglove
+  foxglove_port: 8765
+  opencv_windows: false # old debug windows
 
 vehicles:
   etk800:

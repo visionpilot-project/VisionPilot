@@ -49,8 +49,8 @@ flowchart TD
     end
 
     subgraph OBS["Telemetry & Visualization"]
-        CVWIN["OpenCV Debug Windows<br/>UFLD Lane Overlay & Combined Detections"]:::active
-        FG["Foxglove Bridge (Standby)<br/>WebSocket 3D / Telemetry"]:::legacy
+        CVWIN["OpenCV Debug Windows (Optional)<br/>UFLD Lane Overlay & Combined Detections"]:::active
+        FG["Foxglove Bridge<br/>WebSocket 3D / Telemetry"]:::active
     end
 
     CFG --> ORCH
@@ -64,7 +64,7 @@ flowchart TD
     CTRL -->|"throttle, brake, steering"| ORCH
 
     ORCH --> CVWIN
-    ORCH -.->|"Optional / Standby"| FG
+    ORCH --> FG
 
     style SIM fill:none,stroke:#000000,stroke-width:1.2px
     style PERC fill:none,stroke:#000000,stroke-width:1.2px
@@ -187,7 +187,7 @@ Every tick in [beamng.py](../simulation/beamng.py) follows a deterministic, sequ
 1. **Simulation Step & Sensor Polling:** BeamNGpy advances the physics engine, then the orchestrator polls the front RGB camera, vehicle state (speed, position, direction), and active radars (plus LiDAR if enabled).
 2. **Perception & State Caching:** Enabled perception modules run on their configured frame-skip intervals. To keep the controller fed on skipped frames—or when a detection is rejected—the loop maintains a tick state cache for the last valid lane coefficients, deviation, and lost-lane count. UFLDv2 inference and the lane fit happen on the same tick, so there is no one-tick hand-off between a mask and a second pipeline anymore.
 3. **Control Arbitration & Actuation:** The active lateral controller (MPC, or the PID baseline) computes steering and target acceleration, then AEB checks the front radar and overrides throttle and brake if a collision is imminent. If the lost-lane count exceeds the maximum threshold, MPC resets and the vehicle coasts. Final throttle, brake, and steering values are sent to BeamNG.
-4. **Telemetry, Logging & Visualization:** The Foxglove WebSocket bridge is also wired here for 3D and telemetry streaming, though it is currently on standby.
+4. **Telemetry, Logging & Visualization:** The Foxglove bridge runs its WebSocket server inside the simulation process and sends the car model, lane lines, planned path, LiDAR points, annotated camera image and controls of each tick. The OpenCV windows are optional and off by default.
 
 ```mermaid
 %%{init: {'flowchart': {'curve': 'stepAfter', 'nodeSpacing': 25, 'rankSpacing': 35}}}%%
@@ -196,7 +196,6 @@ flowchart TB
     classDef proc fill:#eff6ff,stroke:#000000,stroke-width:1.2px,color:#0f172a
     classDef state fill:#ecfdf5,stroke:#000000,stroke-width:1.2px,color:#0f172a
     classDef warn fill:#f8fafc,stroke:#000000,stroke-width:1.2px,color:#1e293b
-    classDef standby fill:#f8fafc,stroke:#000000,stroke-width:1px,stroke-dasharray: 3 3,color:#64748b
 
     S1["1. Step Simulation<br/>beamng.control.step(10)"]:::step
     S2["2. Poll Sensors & Vehicle State<br/>Camera RGB · Vehicle Speed & Pose<br/>Front & Rear Radars · LiDAR (optional)"]:::step
@@ -215,9 +214,9 @@ flowchart TB
 
     subgraph S6["6. Post-Step Outputs & Telemetry"]
         direction LR
-        UI["OpenCV Windows<br/>UFLD Lane Overlay + Combined Detections"]:::proc
+        UI["OpenCV Windows (optional)<br/>UFLD Lane Overlay + Combined Detections"]:::proc
         BSD["Rear Radar BSD<br/>Left / Right Blind-Spot Warnings"]:::proc
-        FG["Foxglove Bridge (Standby)<br/>Image, Control, Pose over WebSocket"]:::standby
+        FG["Foxglove Bridge<br/>Car Model, Lanes, Path, LiDAR, Camera, Controls"]:::proc
     end
 
     S1 --> S2 --> S3

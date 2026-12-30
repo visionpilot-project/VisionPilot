@@ -235,7 +235,17 @@ Watch the Emergency Braking System (AEB) in action with real-time radar filterin
 
 ### Foxglove Visualization
 
-See real-time LiDAR point cloud streaming and autonomous vehicle telemetry in Foxglove Studio:
+The live view of the drive: the ego car on the road with the painted lanes and the planned path, the LiDAR point cloud, and the camera image with 2D detections. The viewer is [Lichtblick](https://github.com/lichtblick-suite/lichtblick/releases), the open-source fork of Foxglove that needs no account.
+
+1. Start the simulation. It serves the data itself on `ws://localhost:8765`.
+2. In Lichtblick, choose **Open connection**, then **Foxglove WebSocket**, and enter that address.
+3. In the **Layouts** tab, choose **Import from file** and pick [beamng_foxglove_layout.json](simulation/foxglove_integration/beamng_foxglove_layout.json).
+
+Foxglove itself uses the same protocol and layout format.
+
+The path is solid as far as the MPC has planned and fades out along the detected lane center after that. The old OpenCV windows are off by default (`visualization.opencv_windows` in [beamng.yaml](config/beamng.yaml)).
+
+The recording below shows the previous version of the view:
 
 <img src="media/demo_gifs/foxglove.gif" alt="Foxglove Visualization Demo" width="600" height="337" />
 
@@ -249,10 +259,6 @@ See real-time LiDAR point cloud streaming and autonomous vehicle telemetry in Fo
 ## UFLDv2 Fine-Tuning on BeamNG
 
 The pretrained CULane weights were trained on real-world dashcam footage. In BeamNG they lose lines at dusk, at night and in low sun, and they treat painted lines, curbs and guardrails inconsistently. To fix that, UFLDv2 (ResNet-18) was fine-tuned on frames recorded in BeamNG itself, with the lane labels generated automatically instead of drawn by hand.
-
-<p align="center">
-  <img src="media/demo_gifs/lane_finetune_demo.gif" alt="Stock vs fine-tuned lane detection: day, night without headlights, tunnel" width="800" />
-</p>
 
 **Demo video (stock vs fine-tuned, day to night to tunnel):** [Watch on YouTube](https://youtu.be/1E0ybLSOowo)
 
@@ -452,14 +458,14 @@ The vehicle is equipped with a comprehensive multi-sensor suite for autonomous p
 
 ### Visualization & Logging
 
-- [x] ⭐ Full Foxglove visualization integration (Overhaul needed)
+- [x] ⭐ Full Foxglove visualization integration
 - [x] Modular YAML configuration system
 - [x] Real-time drive logging and telemetry
 
 - [ ] Spatial & Path Visualization
   - [ ] 🔥 Birds-Eye View (BEV)
   - [ ] Map & Real Time Perception Overlay
-  - [ ] Trajectory & Path Plan Overlays in Foxglove
+  - [x] Trajectory & Path Plan Overlays in Foxglove
 
 ### Meta & Documentation
 

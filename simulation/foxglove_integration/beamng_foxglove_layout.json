@@ -1,68 +1,15 @@
 {
   "configById": {
-    "TransformTree!2ci8fiw": {},
-    "Image!2rxtsxe": {
-      "cameraState": {
-        "distance": 20,
-        "perspective": true,
-        "phi": 60,
-        "target": [
-          0,
-          0,
-          0
-        ],
-        "targetOffset": [
-          0,
-          0,
-          0
-        ],
-        "targetOrientation": [
-          0,
-          0,
-          0,
-          1
-        ],
-        "thetaOffset": 45,
-        "fovy": 45,
-        "near": 0.5,
-        "far": 5000
-      },
-      "followMode": "follow-pose",
-      "scene": {},
-      "transforms": {},
-      "topics": {
-        "/vehicle_pose": {
-          "visible": false
-        },
-        "/scene": {
-          "visible": false
-        },
-        "/lidar": {
-          "visible": false
-        }
-      },
-      "layers": {},
-      "publish": {
-        "type": "point",
-        "poseTopic": "/move_base_simple/goal",
-        "pointTopic": "/clicked_point",
-        "poseEstimateTopic": "/initialpose",
-        "poseEstimateXDeviation": 0.5,
-        "poseEstimateYDeviation": 0.5,
-        "poseEstimateThetaDeviation": 0.26179939
-      },
-      "imageMode": {}
-    },
-    "3D!2r72dxj": {
+    "3D!drive": {
       "cameraState": {
         "perspective": true,
-        "distance": 506.3407289130984,
-        "phi": 43.229524319038525,
-        "thetaOffset": 45.000000000004,
+        "distance": 19,
+        "phi": 66,
+        "thetaOffset": 90,
         "targetOffset": [
-          399.53037068358145,
-          662.7511188093154,
-          -1.311603881503944e-15
+          7,
+          0,
+          0
         ],
         "target": [
           0,
@@ -80,59 +27,61 @@
         "far": 5000
       },
       "followMode": "follow-pose",
+      "followTf": "base_link",
       "scene": {
-        "backgroundColor": "#000000",
-        "enableStats": true,
+        "backgroundColor": "#5a5d63",
+        "enableStats": false,
+        "meshUpAxis": "y_up",
         "transforms": {
-          "editable": false
+          "visible": false,
+          "showLabel": false,
+          "editable": false,
+          "lineWidth": 0
         }
       },
       "transforms": {
-        "frame:lidar": {
-          "visible": true
+        "frame:map": {
+          "visible": false
+        },
+        "frame:base_link": {
+          "visible": false
+        },
+        "frame:lane_ground": {
+          "visible": false
+        },
+        "frame:camera_front": {
+          "visible": false
+        },
+        "frame:lidar_top": {
+          "visible": false
         }
       },
       "topics": {
-        "/lidar/pointcloud": {
-          "visible": true,
-          "colorMode": "colormap",
-          "colorField": "_auto_distance",
-          "gradient": [
-            "#2f3469ff",
-            "#ba2323ff"
-          ],
-          "decayTime": 186.938,
-          "pointSize": 1,
-          "colorMap": "rainbow",
-          "stixelsEnabled": false,
-          "explicitAlpha": 0.3
+        "/ego/model": {
+          "visible": true
         },
-        "/scene": {
+        "/lanes": {
+          "visible": true
+        },
+        "/path": {
           "visible": true
         },
         "/lidar": {
-          "visible": true,
-          "colorField": "z",
-          "colorMode": "colormap",
-          "colorMap": "rainbow",
-          "decayTime": 300
-        },
-        "/vehicle_pose": {
-          "visible": true
+          "visible": false
         }
       },
       "layers": {
         "grid": {
-          "visible": true,
-          "drawBehind": false,
+          "visible": false,
           "frameLocked": true,
           "label": "Grid",
-          "instanceId": "4c9ebda2-f1e2-4ee4-953e-7581fe6490b3",
+          "instanceId": "grid",
           "layerId": "foxglove.Grid",
-          "size": 10,
-          "divisions": 10,
+          "frameId": "base_link",
+          "size": 200,
+          "divisions": 40,
           "lineWidth": 1,
-          "color": "#248eff",
+          "color": "#ffffff12",
           "position": [
             0,
             0,
@@ -155,13 +104,188 @@
         "poseEstimateThetaDeviation": 0.26179939
       },
       "imageMode": {},
-      "foxglovePanelTitle": "Lidar Point Cloud",
-      "followTf": "base_link"
+      "foxglovePanelTitle": "Drive",
+      "lichtblickPanelTitle": "Drive"
     },
-    "Gauge!188ysyz": {
+    "3D!cloud": {
+      "cameraState": {
+        "perspective": true,
+        "distance": 45,
+        "phi": 50,
+        "thetaOffset": 90,
+        "targetOffset": [
+          8,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "followTf": "base_link",
+      "scene": {
+        "backgroundColor": "#23272f",
+        "enableStats": false,
+        "meshUpAxis": "y_up",
+        "transforms": {
+          "visible": false,
+          "showLabel": false,
+          "editable": false,
+          "lineWidth": 0
+        }
+      },
+      "transforms": {
+        "frame:map": {
+          "visible": false
+        },
+        "frame:base_link": {
+          "visible": false
+        },
+        "frame:lane_ground": {
+          "visible": false
+        },
+        "frame:camera_front": {
+          "visible": false
+        },
+        "frame:lidar_top": {
+          "visible": false
+        }
+      },
+      "topics": {
+        "/ego/model": {
+          "visible": true
+        },
+        "/lanes": {
+          "visible": false
+        },
+        "/path": {
+          "visible": true
+        },
+        "/lidar": {
+          "visible": true,
+          "colorMode": "colormap",
+          "colorField": "z",
+          "colorMap": "turbo",
+          "pointSize": 2.5,
+          "decayTime": 0
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": true,
+          "frameLocked": true,
+          "label": "Grid",
+          "instanceId": "grid",
+          "layerId": "foxglove.Grid",
+          "frameId": "base_link",
+          "size": 200,
+          "divisions": 40,
+          "lineWidth": 1,
+          "color": "#ffffff12",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "imageMode": {},
+      "foxglovePanelTitle": "Point Cloud",
+      "lichtblickPanelTitle": "Point Cloud"
+    },
+    "Image!camera": {
+      "cameraState": {
+        "perspective": true,
+        "distance": 20,
+        "phi": 60,
+        "thetaOffset": 90,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {
+        "backgroundColor": "#23272f",
+        "enableStats": false,
+        "meshUpAxis": "y_up",
+        "transforms": {
+          "visible": false,
+          "showLabel": false,
+          "editable": false
+        }
+      },
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "imageMode": {
+        "imageTopic": "/camera/image",
+        "annotations": {
+          "/camera/detections": {
+            "visible": true
+          },
+          "/camera/lanes": {
+            "visible": false
+          }
+        }
+      },
+      "foxglovePanelTitle": "Camera",
+      "lichtblickPanelTitle": "Camera"
+    },
+    "Gauge!speed": {
       "path": "/vehicle_control.speed_kph",
       "minValue": 0,
-      "maxValue": 200,
+      "maxValue": 130,
       "colorMap": "red-yellow-green",
       "colorMode": "colormap",
       "gradient": [
@@ -170,49 +294,46 @@
       ],
       "reverse": true,
       "reverseDirection": false,
-      "foxglovePanelTitle": "Speed"
+      "foxglovePanelTitle": "Speed (km/h)",
+      "lichtblickPanelTitle": "Speed (km/h)"
     },
-    "Plot!2feiye8": {
+    "Plot!control": {
       "paths": [
         {
           "timestampMethod": "receiveTime",
           "value": "/vehicle_control.steering",
           "enabled": true,
-          "color": "#4e98e2"
+          "color": "#4e98e2",
+          "label": "Steering"
+        },
+        {
+          "timestampMethod": "receiveTime",
+          "value": "/vehicle_control.throttle",
+          "enabled": true,
+          "color": "#5cd6a9",
+          "label": "Throttle"
+        },
+        {
+          "timestampMethod": "receiveTime",
+          "value": "/vehicle_control.brake",
+          "enabled": true,
+          "color": "#f7514f",
+          "label": "Brake"
         }
       ],
+      "minYValue": -1,
+      "maxYValue": 1,
       "showXAxisLabels": true,
       "showYAxisLabels": true,
       "showLegend": true,
       "legendDisplay": "floating",
-      "showPlotValuesInLegend": false,
+      "showPlotValuesInLegend": true,
       "isSynced": true,
       "xAxisVal": "timestamp",
       "sidebarDimension": 240,
-      "yAxisLabel": "Steering ",
-      "xAxisLabel": "Time in S"
-    },
-    "RawMessages!2lezat8": {
-      "diffEnabled": false,
-      "diffMethod": "custom",
-      "diffTopicPath": "",
-      "showFullMessageForDiff": false,
-      "topicPath": "/vehicle_pose",
-      "fontSize": 12
-    },
-    "Gauge!2dng52m": {
-      "path": "/vehicle_control.throttle",
-      "minValue": 0,
-      "maxValue": 1,
-      "colorMap": "red-yellow-green",
-      "colorMode": "colormap",
-      "gradient": [
-        "#0000ff",
-        "#ff00ff"
-      ],
-      "reverse": false,
-      "reverseDirection": false,
-      "foxglovePanelTitle": "Throttle"
+      "followingViewWidth": 30,
+      "foxglovePanelTitle": "Controls",
+      "lichtblickPanelTitle": "Controls"
     }
   },
   "globalVariables": {},
@@ -222,32 +343,23 @@
   },
   "layout": {
     "direction": "row",
+    "splitPercentage": 60,
     "first": {
-      "first": "TransformTree!2ci8fiw",
-      "second": "Image!2rxtsxe",
       "direction": "column",
-      "splitPercentage": 40.60606060606061
-    },
-    "second": {
-      "direction": "row",
-      "first": {
-        "first": "3D!2r72dxj",
-        "second": "Gauge!188ysyz",
-        "direction": "column",
-        "splitPercentage": 74.01055408970977
-      },
+      "splitPercentage": 76,
+      "first": "3D!drive",
       "second": {
-        "first": {
-          "first": "Plot!2feiye8",
-          "second": "RawMessages!2lezat8",
-          "direction": "column",
-          "splitPercentage": 57.45554035567716
-        },
-        "second": "Gauge!2dng52m",
-        "direction": "column",
-        "splitPercentage": 73.83838383838383
+        "direction": "row",
+        "splitPercentage": 28,
+        "first": "Gauge!speed",
+        "second": "Plot!control"
       }
     },
-    "splitPercentage": 21.459769860098
+    "second": {
+      "direction": "column",
+      "splitPercentage": 50,
+      "first": "Image!camera",
+      "second": "3D!cloud"
+    }
   }
 }

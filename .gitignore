@@ -32,6 +32,7 @@ local_media/
 external/
 
 finetune_ufld/
+finetune_sign/
 utils/
 
 training/
@@ -47,3 +48,4 @@ src/mapping/
 tests/
 ufldv2/train.py
 ufldv2/test.py
+scripts/foxglove_test.py
