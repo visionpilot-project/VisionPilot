@@ -11,9 +11,13 @@ Frames:
     lane_ground   the road point below the front camera, the frame of the lane fits and of the MPC
     camera_front  optical frame, x right, y down, z forward
     lidar_top     LiDAR mount, axes like base_link
+    wheel_*       wheel centers, turning with the speed and the steering
 """
 
 import functools
+import json
+import math
+import struct
 import threading
 import time
 from pathlib import Path
@@ -56,16 +60,22 @@ from foxglove.schemas import (
 from foxglove.websocket import ServerListener
 from scipy.spatial.transform import Rotation
 
+from simulation.foxglove_integration.text_shapes import text_quads
 from src.perception.lane_detection.slots import SLOT_EGO_LEFT, SLOT_EGO_RIGHT
 
 MESH_DIR = Path(__file__).parent / "3d_model" / "bmw_x5" / "meshes"
-MESH_FILES = ("car_body.glb", "wheel_front_left.glb", "wheel_front_right.glb", "wheel_rear_left.glb", "wheel_rear_right.glb")
+BODY_MESH = "car_body"
+WHEEL_MESHES = ("wheel_front_left", "wheel_front_right", "wheel_rear_left", "wheel_rear_right")
 
 # The meshes share one origin, so body and wheels all use the same pose. They were exported with a node scale of
 # 0.01 on vertices that are already close to meters, which makes the car 5 cm long. This brings it back to 4.94 m.
 MODEL_SCALE = 90.5
 # The mesh origin is on the road, 10 cm off the point between the axles along the car
 MODEL_OFFSET_X_M = -0.10
+
+# The rims repeat every 72 degrees. At a few frames per second the real rotation would look random or even backwards,
+# so a single frame never turns the wheels further than this.
+MAX_WHEEL_STEP_RAD = 0.45
 
 # Foxglove does not replay old messages. A panel that is rebuilt mid-drive (layout import) misses the car otherwise.
 # Viewers cache the meshes by checksum, so a repeat costs them little.
@@ -74,6 +84,37 @@ MODEL_RESEND_S = 3.0
 PATH_COLOR = (0.01, 0.09, 0.5)
 PATH_WIDTH_M = 1.7
 PATH_MIN_LENGTH_M = 35.0  # the plan is extended along the lane center up to here
+PATH_EDGE_M = 0.12  # soft edge, avoids jagged borders
+# Braking makes the path shorter and lets arrows glide along it towards the car, accelerating lets them glide away
+BRAKE_SHORTENING = 0.65  # share of the path that is gone at full braking
+SHORTEST_PATH_M = 6.0
+FLOW_COLOR = (0.22, 0.5, 0.98)
+FLOW_SPACING_M = 6.0
+FLOW_SPEED_MPS = 9.0
+FLOW_DEADBAND = 0.08  # smoothed brake pedal, or share of FULL_ACCEL_MPS2, from which the arrows show
+FULL_ACCEL_MPS2 = 2.0
+# The simulation only sends a few updates per second. The path and the wheels are animated in between.
+ANIMATION_FPS = 25
+PEDAL_SMOOTHING_S = 0.35
+SHAPE_SMOOTHING_S = 0.12
+IDLE_AFTER_S = 2.0  # without updates the animation stops, for example when the simulation is paused
+
+HUD_TEXT_COLOR = (1.0, 1.0, 1.0)
+HUD_DIM_COLOR = (0.8, 0.82, 0.85)
+HUD_ALERT_COLOR = (1.0, 0.32, 0.27)
+# The text stands on an invisible board that faces the camera of the drive view in the layout: camera angle from the
+# vertical (phi), and the point of base_link in the middle of the board, 26 m from the camera on its line of sight.
+HUD_CAMERA_PHI_DEG = 66.0
+HUD_BOARD_CENTER = (13.4, 0.0, -2.8)
+# Name -> (meters right, meters up on the board, text size, centered)
+HUD_LINES = {
+    "speed": (-14.5, 7.6, 2.6, False),
+    "target": (-14.5, 6.2, 0.95, False),
+    "message": (0.0, 9.2, 1.3, True),
+    "detail": (0.0, 8.0, 0.85, True),
+}
+MESSAGE_HOLD_S = 1.0  # short events stay readable
+
 EGO_LINE_COLOR = (1.0, 1.0, 1.0)
 OUTER_LINE_COLOR = (0.6, 0.65, 0.72)
 LANE_LINE_WIDTH_M = 0.15
@@ -88,6 +129,7 @@ VEHICLE_CONTROL_SCHEMA = {
     "properties": {
         "timestamp": {"type": "integer"},
         "speed_kph": {"type": "number"},
+        "target_speed_kph": {"type": "number"},
         "steering": {"type": "number"},
         "throttle": {"type": "number"},
         "brake": {"type": "number"},
@@ -165,6 +207,78 @@ def ribbon(xs, ys, width, z, rgb, alphas):
     return TriangleListPrimitive(pose=_identity_pose(), points=points, colors=colors, indices=indices)
 
 
+def _smoothstep(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3.0 - 2.0 * x)
+
+
+def path_mesh(xs, ys, alphas, flow, phase_m):
+    """
+    Path with soft edges and arrows of light that blend into it, as one triangle list.
+
+    Args:
+        xs, ys, alphas: centerline and its opacity
+        flow: -1 to 1, strength of the arrows. Negative points at the car, positive away from it
+        phase_m: how far the arrows have moved along the path
+    """
+    half = PATH_WIDTH_M / 2.0
+    inner = half - PATH_EDGE_M
+    across = np.array([-half, -inner, -0.4, -0.15, 0.0, 0.15, 0.4, inner, half])
+    # The rows of the mesh have the shape of the arrows, a V with a round tip, so the light follows it without steps
+    bend = 1.3 * (np.sqrt(across ** 2 + 0.04) - 0.2) * (1.0 if flow < 0 else -1.0)
+    margin = np.abs(bend).max()
+    along = np.arange(xs[0] - margin, xs[-1] + margin + 0.35, 0.35)
+    x = np.clip(along[:, None] + bend, xs[0], xs[-1])
+    y = np.interp(x, xs, ys) + across
+    alpha = np.interp(x, xs, alphas) * (np.abs(across) <= inner)
+
+    # A quick rise at the front of an arrow and a long tail behind it
+    p = ((along - phase_m) / FLOW_SPACING_M) % 1.0
+    if flow > 0:
+        p = 1.0 - p
+    light = _smoothstep(p / 0.12) * (1.0 - _smoothstep((p - 0.12) / 0.6)) * abs(flow)
+    rgb = np.array(PATH_COLOR) + light[:, None] * (np.array(FLOW_COLOR) - PATH_COLOR)
+
+    rows, cols = x.shape
+    points = [Point3(x=a, y=b, z=0.03) for a, b in zip(x.ravel().tolist(), y.ravel().tolist())]
+    colors = [
+        Color(r=red, g=green, b=blue, a=a)
+        for (red, green, blue), row in zip(rgb.tolist(), alpha.tolist()) for a in row
+    ]
+    corner = (np.arange(rows - 1)[:, None] * cols + np.arange(cols - 1)).ravel()
+    # counter-clockwise seen from above
+    quads = np.stack([corner, corner + cols, corner + 1, corner + 1, corner + cols, corner + cols + 1], axis=1)
+    return TriangleListPrimitive(pose=_identity_pose(), points=points, colors=colors, indices=quads.ravel().tolist())
+
+
+@functools.lru_cache(maxsize=256)
+def hud_text(name, text, rgb):
+    """A line of text on the board of the drive view, as a triangle list in base_link."""
+    right, up, size, centered = HUD_LINES[name]
+    phi = math.radians(HUD_CAMERA_PHI_DEG)
+    view = np.array([math.sin(phi), 0.0, -math.cos(phi)])
+    board = np.column_stack([(0.0, -1.0, 0.0), (math.cos(phi), 0.0, math.sin(phi)), -view])
+    position = np.array(HUD_BOARD_CENTER) + board @ (right, up, 0.0)
+    quads = text_quads(text, size, centered)
+    return TriangleListPrimitive(
+        pose=Pose(position=_vector(position), orientation=_quaternion(board)),
+        points=[Point3(x=float(x), y=float(y), z=0.0) for x, y in quads.reshape(-1, 2)],
+        color=_color(rgb),
+        indices=[4 * i + k for i in range(len(quads)) for k in (0, 1, 2, 0, 2, 3)],
+    )
+
+
+def _glb_center(data):
+    """Center of the bounding box of a single-node GLB, in the axes the viewer shows it in (z up)."""
+    length = struct.unpack("<I", data[12:16])[0]
+    doc = json.loads(data[20:20 + length])
+    node = doc["nodes"][0]
+    bounds = [doc["accessors"][p["attributes"]["POSITION"]] for m in doc["meshes"] for p in m["primitives"]]
+    center = (np.min([b["min"] for b in bounds], axis=0) + np.max([b["max"] for b in bounds], axis=0)) / 2.0
+    center = Rotation.from_quat(node["rotation"]).apply(center * node["scale"]) + node["translation"]
+    return Rotation.from_euler("x", 90, degrees=True).apply(center)
+
+
 def _identity_pose():
     return Pose(position=Vector3(x=0.0, y=0.0, z=0.0), orientation=Quaternion(x=0.0, y=0.0, z=0.0, w=1.0))
 
@@ -232,6 +346,21 @@ class FoxgloveBridge:
         self._model_sent_at = 0.0
         self._shown = {}  # entity ids currently visible, per channel
         self._reported = set()
+        self._wheel_centers = {}  # frame -> position in base_link, empty without the car model
+        self._last_position = None  # and when it was sent
+        # Written by the send methods, read by the animation thread
+        self._wheel_target = (0.0, 0.0)  # turning rate in rad/s, steering angle
+        self._path_target = None  # path, brake, acceleration, stop distance and time of the update
+        # Only used by the animation thread
+        self._wheel_angle = 0.0
+        self._brake = 0.0
+        self._accel = 0.0
+        self._flow_phase = 0.0
+        self._drawn_path = None
+        self._animation = None
+        self._animation_stop = threading.Event()
+        self._message = (None, False)
+        self._message_ns = 0
 
     @property
     def running(self):
@@ -266,6 +395,7 @@ class FoxgloveBridge:
             "model": SceneUpdateChannel(self.MODEL_TOPIC),
             "lanes": SceneUpdateChannel("/lanes"),
             "path": SceneUpdateChannel("/path"),
+            "hud": SceneUpdateChannel("/hud"),
             "lidar": PointCloudChannel("/lidar"),
             "image": CompressedImageChannel("/camera/image"),
             "detections": ImageAnnotationsChannel("/camera/detections"),
@@ -273,11 +403,16 @@ class FoxgloveBridge:
         }
         self._static_transforms = self._sensor_mounts(sensors_cfg or {}, camera)
         self._load_model()
+        self._animation_stop.clear()
+        self._animation = threading.Thread(target=self._animate, name="foxglove-animation", daemon=True)
+        self._animation.start()
         print(f"[Foxglove] Server running, open ws://localhost:{self.port} in Lichtblick or Foxglove")
         return True
 
     def stop(self):
         if self.running:
+            self._animation_stop.set()
+            self._animation.join(timeout=2.0)
             self.server.stop()
             self.server = None
 
@@ -301,21 +436,99 @@ class FoxgloveBridge:
         return mounts
 
     def _load_model(self):
-        missing = [name for name in MESH_FILES if not (MESH_DIR / name).is_file()]
+        names = (BODY_MESH, *WHEEL_MESHES)
+        missing = [name for name in names if not (MESH_DIR / f"{name}.glb").is_file()]
         if missing:
             print(f"[Foxglove] Car model is off, missing meshes in {MESH_DIR}: {', '.join(missing)}")
             return
         # Model axes (x left, -y forward) to base_link (x forward, y left): a quarter turn around z
         turn = Rotation.from_euler("z", 90, degrees=True)
-        pose = Pose(position=Vector3(x=MODEL_OFFSET_X_M, y=0.0, z=0.0), orientation=_quaternion(turn.as_matrix()))
+        origin = np.array([MODEL_OFFSET_X_M, 0.0, 0.0])
         scale = Vector3(x=MODEL_SCALE, y=MODEL_SCALE, z=MODEL_SCALE)
-        self._model = [
-            ModelPrimitive(pose=pose, scale=scale, data=(MESH_DIR / name).read_bytes(), media_type="model/gltf-binary")
-            for name in MESH_FILES
-        ]
+        self._model = []
+        for name in names:
+            data = (MESH_DIR / f"{name}.glb").read_bytes()
+            frame_id, position = "base_link", origin
+            if name in WHEEL_MESHES:
+                # A wheel gets a frame in its center, so rotating the frame turns the wheel on its axle
+                center = turn.apply(_glb_center(data) * MODEL_SCALE) + origin
+                self._wheel_centers[name] = center
+                frame_id, position = name, origin - center
+            pose = Pose(position=_vector(position), orientation=_quaternion(turn.as_matrix()))
+            self._model.append((name, frame_id, ModelPrimitive(
+                pose=pose, scale=scale, data=data, media_type="model/gltf-binary")))
         self._model_needed.set()
 
-    def _show(self, channel, entities, timestamp_ns):
+    def _animate(self):
+        """Animation thread: frames at a steady rate, however fast the simulation is."""
+        last = time.monotonic()
+        while not self._animation_stop.wait(max(0.0, last + 1.0 / ANIMATION_FPS - time.monotonic())):
+            now = time.monotonic()
+            dt, last = min(now - last, 0.2), now
+            target = self._path_target
+            if target is not None and now - target[-1] < IDLE_AFTER_S:
+                timestamp_ns = time.time_ns()
+                self._animate_wheels(timestamp_ns, dt)
+                self._animate_path(timestamp_ns, dt, *target[:-1])
+
+    @_reports_errors
+    def _animate_wheels(self, timestamp_ns, dt):
+        if not self._wheel_centers:
+            return
+        rate, steering = self._wheel_target
+        self._wheel_angle += MAX_WHEEL_STEP_RAD * math.tanh(rate * dt / MAX_WHEEL_STEP_RAD)
+        self._wheel_angle %= 2 * math.pi
+        self._send_transforms(timestamp_ns, [
+            ("base_link", name, center,
+             Rotation.from_euler("ZY", [steering if "front" in name else 0.0, self._wheel_angle]).as_matrix())
+            for name, center in self._wheel_centers.items()
+        ])
+
+    @_reports_errors
+    def _animate_path(self, timestamp_ns, dt, path, brake, accel, stop_at_m):
+        follow = 1.0 - math.exp(-dt / PEDAL_SMOOTHING_S)
+        self._brake += (min(max(brake, 0.0), 1.0) - self._brake) * follow
+        self._accel += (min(max(accel / FULL_ACCEL_MPS2, 0.0), 1.0) - self._accel) * follow
+        # Braking wins, and the arrows are gone for a moment when the direction changes
+        flow = -self._brake if self._brake > FLOW_DEADBAND else self._accel
+        flow = math.copysign(min(max(abs(flow) - FLOW_DEADBAND, 0.0) / 0.25, 1.0), flow)
+        self._flow_phase = (self._flow_phase + math.copysign(FLOW_SPEED_MPS * dt, flow)) % FLOW_SPACING_M
+        if path is None:
+            self._drawn_path = None
+            self._show("path", [], timestamp_ns)
+            return
+
+        xs, ys, planned_m = path
+        end = max(xs[-1] * (1.0 - BRAKE_SHORTENING * self._brake), SHORTEST_PATH_M)
+        if stop_at_m is not None:
+            camera_x = next(pos[0] for name, pos, _ in self._static_transforms if name == "lane_ground")
+            end = min(end, max(stop_at_m - camera_x - 1.0, 3.0))
+        end = min(end, xs[-1])
+        grid = np.linspace(xs[0], xs[-1], 48)
+        shape = np.interp(grid, xs, ys)
+        if self._drawn_path is not None:
+            # Glide to the new shape and length instead of jumping there
+            old_grid, old_shape, old_end = self._drawn_path
+            follow = 1.0 - math.exp(-dt / SHAPE_SMOOTHING_S)
+            old = np.interp(grid, old_grid, old_shape)
+            shape, end = old + (shape - old) * follow, min(old_end + (end - old_end) * follow, xs[-1])
+        self._drawn_path = (grid, shape, end)
+
+        x = np.linspace(xs[0], end, 48)
+        solid = 1.0 - np.clip((x - planned_m) / max(xs[-1] - planned_m, 1e-6), 0.0, 1.0)
+        tip = _smoothstep((end - x) / 4.0)  # soft end, wherever the path was cut
+        mesh = path_mesh(x, np.interp(x, grid, shape), 0.95 * np.minimum(solid, tip), flow, self._flow_phase)
+        self._show("path", [("path", [mesh])], timestamp_ns)
+
+    def _send_transforms(self, timestamp_ns, poses):
+        """poses: (parent frame, child frame, translation, rotation matrix) each."""
+        self.channels["tf"].log(FrameTransforms(transforms=[
+            FrameTransform(timestamp=_stamp(timestamp_ns), parent_frame_id=parent, child_frame_id=child,
+                           translation=_vector(pos), rotation=_quaternion(rot))
+            for parent, child, pos, rot in poses
+        ]), log_time=timestamp_ns)
+
+    def _show(self, channel, entities, timestamp_ns, frame_id="lane_ground"):
         """Replace what a scene channel shows: entities that are not in the new set are removed."""
         ids = {entity_id for entity_id, _ in entities}
         gone = self._shown.get(channel, set()) - ids
@@ -326,40 +539,52 @@ class FoxgloveBridge:
         self.channels[channel].log(SceneUpdate(
             deletions=[SceneEntityDeletion(timestamp=stamp, type=SceneEntityDeletionType.MatchingId, id=i) for i in gone],
             entities=[
-                SceneEntity(timestamp=stamp, frame_id="lane_ground", frame_locked=True, id=i, triangles=triangles)
+                SceneEntity(timestamp=stamp, frame_id=frame_id, frame_locked=True, id=i, triangles=triangles)
                 for i, triangles in entities
             ],
         ), log_time=timestamp_ns)
 
     @_reports_errors
-    def send_vehicle_control(self, timestamp_ns, speed_kph, steering, throttle, brake):
+    def send_vehicle_control(self, timestamp_ns, speed_kph, steering, throttle, brake, target_speed_kph):
         self.channels["control"].log({
             "timestamp": timestamp_ns,
             "speed_kph": float(speed_kph),
+            "target_speed_kph": float(target_speed_kph),
             "steering": float(steering),
             "throttle": float(throttle),
             "brake": float(brake),
         }, log_time=timestamp_ns)
 
     @_reports_errors
-    def send_ego(self, timestamp_ns, position, direction, up=(0.0, 0.0, 1.0)):
-        """Vehicle pose in the map as transforms, plus the car model from time to time."""
+    def send_ego(self, timestamp_ns, position, direction, up=(0.0, 0.0, 1.0), wheel_angle_rad=0.0):
+        """
+        Vehicle pose in the map as transforms, plus the car model from time to time.
+        wheel_angle_rad is the angle of the front wheels, positive to the left.
+        """
         stamp = _stamp(timestamp_ns)
-        poses = [("map", "base_link", position, vehicle_axes(direction, up))]
+        axes = vehicle_axes(direction, up)
+        poses = [("map", "base_link", position, axes)]
         poses += [("base_link", child, pos, rot) for child, pos, rot in self._static_transforms]
-        self.channels["tf"].log(FrameTransforms(transforms=[
-            FrameTransform(timestamp=stamp, parent_frame_id=parent, child_frame_id=child,
-                           translation=_vector(pos), rotation=_quaternion(rot))
-            for parent, child, pos, rot in poses
-        ]), log_time=timestamp_ns)
+        self._send_transforms(timestamp_ns, poses)
 
         now = time.monotonic()
+        position = np.asarray(position, dtype=np.float64)
+        rate = 0.0
+        if self._last_position is not None and self._wheel_centers:
+            before, sent_at = self._last_position
+            moved = float(np.dot(position - before, axes[:, 0]))
+            if abs(moved) < 20.0:  # anything further is a reset of the car, not driving
+                rate = moved / next(iter(self._wheel_centers.values()))[2] / max(now - sent_at, 0.01)
+        self._last_position = (position, now)
+        self._wheel_target = (rate, float(wheel_angle_rad))
+
         if self._model and (self._model_needed.is_set() or now - self._model_sent_at > MODEL_RESEND_S):
             self._model_needed.clear()
             self._model_sent_at = now
-            # Locked to base_link, so the car follows the transforms between two messages
+            # Locked to their frames, so the parts follow the transforms between two messages
             self.channels["model"].log(SceneUpdate(entities=[
-                SceneEntity(timestamp=stamp, frame_id="base_link", frame_locked=True, id="ego", models=self._model)
+                SceneEntity(timestamp=stamp, frame_id=frame_id, frame_locked=True, id=name, models=[model])
+                for name, frame_id, model in self._model
             ]), log_time=timestamp_ns)
 
     @_reports_errors
@@ -376,20 +601,49 @@ class FoxgloveBridge:
             # The ego lines also run alongside the car, outer lines only where they were seen
             xs = np.linspace(0.0 if ego else fit["x_min"], fit["x_max"], 40)
             ys = np.polyval(np.asarray(fit["coeffs"])[::-1], xs)
-            alphas = np.full(len(xs), 1.0 if ego else 0.7)
+            alphas = (1.0 if ego else 0.7) * _smoothstep((xs[-1] - xs) / 15.0)
             color = EGO_LINE_COLOR if ego else OUTER_LINE_COLOR
             entities.append((f"lane_{slot}", [ribbon(xs, ys, LANE_LINE_WIDTH_M, 0.04, color, alphas)]))
         self._show("lanes", entities, timestamp_ns)
 
     @_reports_errors
-    def send_path(self, timestamp_ns, path):
-        """Path ribbon: solid over the MPC plan, fading out along the lane center. path is from build_path, or None."""
-        entities = []
-        if path is not None:
-            xs, ys, planned_m = path
-            fade = np.clip((xs - planned_m) / max(xs[-1] - planned_m, 1e-6), 0.0, 1.0)
-            entities.append(("path", [ribbon(xs, ys, PATH_WIDTH_M, 0.03, PATH_COLOR, 0.9 * (1.0 - fade) + 0.05)]))
-        self._show("path", entities, timestamp_ns)
+    def send_path(self, path, brake=0.0, accel=0.0, stop_at_m=None):
+        """
+        Path of the car: solid over the MPC plan, fading out along the lane center. The animation thread draws it.
+
+        Args:
+            path: from build_path, or None
+            brake: brake pedal, 0 to 1. Shortens the path and lets arrows run towards the car
+            accel: acceleration of the car in m/s^2. Lets arrows run away from the car
+            stop_at_m: distance of an obstacle the car brakes for, in base_link. The path ends there
+        """
+        self._path_target = (path, float(brake), float(accel), stop_at_m, time.monotonic())
+
+    @_reports_errors
+    def send_hud(self, timestamp_ns, speed_kph, target_speed_kph=None, message=None, alert=False):
+        """
+        Text in the 3D view: current speed, target speed and one message.
+
+        Args:
+            message: what the car is doing, such as "Emergency braking" or "Lane change left". None for nothing special.
+                A second line, after a line break, is drawn smaller below it
+            alert: draw the message in the warning color
+        """
+        if message is not None:
+            self._message, self._message_ns = (message, alert), timestamp_ns
+        elif timestamp_ns - self._message_ns > MESSAGE_HOLD_S * 1e9:
+            self._message = (None, False)
+
+        unit = "km/h" if target_speed_kph is None else f"km/h   Target {target_speed_kph:.0f}"
+        shown, is_alert = self._message
+        title, _, detail = (shown or "").partition("\n")
+        lines = [
+            ("speed", f"{speed_kph:.0f}", HUD_TEXT_COLOR),
+            ("target", unit, HUD_DIM_COLOR),
+            ("message", title, HUD_ALERT_COLOR if is_alert else HUD_TEXT_COLOR),
+            ("detail", detail, HUD_TEXT_COLOR),
+        ]
+        self._show("hud", [(name, [hud_text(name, text, rgb)]) for name, text, rgb in lines if text], timestamp_ns, "base_link")
 
     @_reports_errors
     def send_lidar(self, timestamp_ns, points, frame_id="map"):

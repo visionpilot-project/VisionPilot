@@ -8,8 +8,7 @@ IMAGES_DIR = BASE_DIR / "images"
 VIDEOS_DIR = BASE_DIR / "videos"
 
 OBJECT_DETECTION_MODEL = MODELS_DIR / "object_detection" / "object_detection.pt"
-SIGN_DETECTION_MODEL = MODELS_DIR / "traffic_sign" / "traffic_sign_detection.pt"
-SIGN_CLASSIFICATION_MODEL = MODELS_DIR / "traffic_sign" / "traffic_sign_classification.h5"
+SIGN_MODEL = MODELS_DIR / "traffic_sign" / "traffic_sign.pt"  # new fine tuned yolo26s model
 LIGHT_DETECTION_CLASSIFICATION_MODEL = MODELS_DIR / "traffic_light" / "traffic_light_detection.pt"
 UFLD_MODEL = MODELS_DIR / "ufld" / "ufld_beamng_res18.pth"  # Switch to ufld_culane_res18.pth for stock model
 

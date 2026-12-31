@@ -24,7 +24,7 @@ flowchart TD
 
     subgraph SIM["Simulation Environment (BeamNG.tech)"]
         BNG["BeamNGpy Engine<br/>Scenario & Vehicle Physics"]:::sim
-        SENS["Sensors<br/>Camera (Front) · Radar (Front + Rear L/R)<br/>LiDAR · GPS · IMU"]:::sim
+        SENS["Sensors<br/>Camera (Front + Zoomed Sign) · Radar (Front + Rear L/R)<br/>LiDAR · GPS · IMU"]:::sim
     end
 
     ORCH["Central Orchestrator<br/>simulation/beamng.py<br/>Sequential Loop · Model Loader · Frame-Skip"]:::core
@@ -33,7 +33,7 @@ flowchart TD
         LANE["Lane Detection<br/>UFLDv2 Only + Ground-Plane Lane Fit<br/>Plausibility Gate"]:::active
         OBJ["Object Detection<br/>YOLO (Vehicles / Pedestrians)"]:::active
         TL["Traffic Light Detection<br/>Single-Stage YOLO"]:::active
-        SIGN["Traffic Sign Pipeline<br/>YOLO Detect → Keras .h5 Classify"]:::active
+        SIGN["Traffic Sign Pipeline<br/>YOLO26s Detect + Classify"]:::active
     end
 
     subgraph FUSION["Sensor Fusion (src/sensor_fusion)"]
@@ -101,10 +101,9 @@ Just like object detection, traffic light detection and classification is also d
 
 ### Traffic Sign Detection & Classification
 
-For traffic signs, VisionPilot uses a two-stage approach:
+Traffic signs are found and read by a single YOLO26s model, fine-tuned on BeamNG footage with automatically generated labels (Italy map). It replaces the earlier YOLO detector plus Keras CNN classifier: one model instead of two, and it knows the signs that appear in BeamNG. Besides the speed limits it knows 25 other sign types, such as stop, give way, no entry and one way.
 
-1. **Localization:** A standalone YOLO model trained specifically to detect signs crops all detected signs.
-2. **Classification:** Cropped ROIs are passed to a Keras CNN classifier, which classifies each sign into one of 43 classes.
+The model gets its images from a separate `camera_sign` (see `config/sensors.yaml`): same position as the front camera but with 3x zoom, so signs are large enough to read from about 50 m. A sign that is still too small to read is reported as "Speed sign" or "Other sign". The boxes are converted to front camera pixels for display.
 
 Like object and traffic light detections, sign detections are not used for behavioral decisions yet. Currently, traffic sign detections from the object detection model merge together with the standalone model, this will most likely change once the main object detection model is strong enough on its own.
 
@@ -118,6 +117,7 @@ flowchart LR
     classDef out fill:#f1f5f9,stroke:#000000,stroke-width:1.2px,color:#1e293b
 
     CAM["Front Camera Frame<br/>RGB / BGR (camera.poll)"]:::input
+    SIGNCAM["Sign Camera Frame<br/>1920x640, 3x Zoom"]:::input
 
     subgraph LANE_PIPE["UFLDv2-Only Lane Pipeline (src/perception/lane_detection)"]
         direction TB
@@ -139,11 +139,8 @@ flowchart LR
         YOLO_TL["YOLO Detect + Classify<br/>traffic_light_detection.pt<br/>conf ≥ 0.20"]:::dl
     end
 
-    subgraph SIGN_PIPE["Traffic Sign (Two-Stage)"]
-        direction LR
-        YOLO_SIGN["Stage 1: YOLO Detect<br/>traffic_sign_detection.pt<br/>conf ≥ 0.45"]:::dl
-        CNN_SIGN["Stage 2: Keras CNN<br/>traffic_sign_classification.h5<br/>Crop ROI → Sign Class"]:::dl
-        YOLO_SIGN -->|"Cropped Sign BBox"| CNN_SIGN
+    subgraph SIGN_PIPE["Traffic Sign (Single-Stage)"]
+        YOLO_SIGN["YOLO26s Detect + Classify<br/>traffic_sign.pt<br/>(Fine-Tuned on BeamNG)<br/>conf ≥ 0.40"]:::dl
     end
 
     OUT_LANE["Lane State → MPC / PID"]:::out
@@ -152,12 +149,12 @@ flowchart LR
     CAM --> UFLD
     CAM --> YOLO_OBJ
     CAM --> YOLO_TL
-    CAM --> YOLO_SIGN
+    SIGNCAM --> YOLO_SIGN
 
     GATE --> OUT_LANE
     YOLO_OBJ --> OUT_DET
     YOLO_TL --> OUT_DET
-    CNN_SIGN --> OUT_DET
+    YOLO_SIGN --> OUT_DET
 
     style LANE_PIPE fill:none,stroke:#000000,stroke-width:1.2px
     style OBJ_PIPE fill:none,stroke:#000000,stroke-width:1.2px

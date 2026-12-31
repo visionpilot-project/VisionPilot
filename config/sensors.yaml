@@ -20,6 +20,21 @@ etk800:
     is_static: false
     is_dir_world_space: false
 
+  # 3x zoom on the road ahead, only for traffic signs. The sign model was trained on exactly this view:
+  # same position as camera_front, tilted up a little.
+  camera_sign:
+    name: "camera_sign"
+    enabled: true
+    is_render_annotations: false
+    requested_update_time: 0.05
+    pos: [ 0.02461, -0.4155, 1.36 ]
+    dir: [ 0.001929, -1, 0.03524 ]
+    up: [ 0.00476, 0.03524, 1 ]
+    resolution: [ 1920, 640 ]
+    field_of_view_y: 15.7495
+    near_far_planes: [ 0.05, 200 ]
+    is_using_shared_memory: false
+
   lidar_top:
     name: "lidar_top"
     enabled: true
@@ -124,6 +139,21 @@ q8_andronisk:
     is_render_colours: true
     is_render_depth: true
     is_visualised: false
+
+  # 3x zoom on the road ahead, only for traffic signs. The sign model was trained on this view (from the etk800, not tested on this car):
+  # same position as camera_front, tilted up a little (dir z + 0.04). Changing it makes the model worse.
+  camera_sign:
+    name: "camera_sign"
+    enabled: true
+    is_render_annotations: false
+    requested_update_time: 0.05
+    pos: [ 0, -0.58, 1.466 ]
+    dir: [ 0, -1, 0.04 ]
+    up: [ 0, 0.04, 1 ]
+    resolution: [ 1920, 640 ]
+    field_of_view_y: 15.7495
+    near_far_planes: [ 0.05, 200 ]
+    is_using_shared_memory: false
 
   lidar_top:
     name: "lidar_top"

@@ -1,305 +1,84 @@
-import cv2 as cv
+import math
+import sys
+
 import numpy as np
 from ultralytics import YOLO
-import tensorflow as tf
-import sys
-from tensorflow.keras.models import load_model
-from config.config import SIGN_DETECTION_MODEL, SIGN_CLASSIFICATION_MODEL
 
-IMG_SIZE = (48, 48)
-SIGN_MODEL_PATH = str(SIGN_DETECTION_MODEL)
-SIGN_CLASSIFY_MODEL_PATH = str(SIGN_CLASSIFICATION_MODEL)
+from config.config import SIGN_MODEL
 
-# GTSRB class names
-SIGN_CLASSES = { 
-    0:'Speed limit (20km/h)',
-    1:'Speed limit (30km/h)', 
-    2:'Speed limit (50km/h)', 
-    3:'Speed limit (60km/h)', 
-    4:'Speed limit (70km/h)', 
-    5:'Speed limit (80km/h)', 
-    6:'End of speed limit (80km/h)', 
-    7:'Speed limit (100km/h)', 
-    8:'Speed limit (120km/h)', 
-    9:'No passing', 
-    10:'No passing veh over 3.5 tons', 
-    11:'Right-of-way at intersection', 
-    12:'Priority road', 
-    13:'Yield', 
-    14:'Stop', 
-    15:'No vehicles', 
-    16:'Veh > 3.5 tons prohibited', 
-    17:'No entry', 
-    18:'General caution', 
-    19:'Dangerous curve left', 
-    20:'Dangerous curve right', 
-    21:'Double curve', 
-    22:'Bumpy road', 
-    23:'Slippery road', 
-    24:'Road narrows on the right', 
-    25:'Road work', 
-    26:'Traffic signals', 
-    27:'Pedestrians', 
-    28:'Children crossing', 
-    29:'Bicycles crossing', 
-    30:'Beware of ice/snow',
-    31:'Wild animals crossing', 
-    32:'End speed + passing limits', 
-    33:'Turn right ahead', 
-    34:'Turn left ahead', 
-    35:'Ahead only', 
-    36:'Go straight or right', 
-    37:'Go straight or left', 
-    38:'Keep right', 
-    39:'Keep left', 
-    40:'Roundabout mandatory', 
-    41:'End of no passing', 
-    42:'End no passing veh > 3.5 tons' 
-}
+# Size of the sign camera image the model was trained on (height, width)
+IMG_SIZE = (640, 1920)
 
-def get_models_dict():
-    try:
-        main_module = sys.modules['__main__']
-        if hasattr(main_module, 'MODELS'):
-            return main_module.MODELS
-        return None
-    except:
-        return None
 
-def preprocess_img(img):
+def get_model(model=None):
+    """The model passed in, else the one loaded by the main module, else load it from disk."""
+    if model is not None:
+        return model
+    models = getattr(sys.modules['__main__'], 'MODELS', None) or {}
+    if 'sign' in models:
+        return models['sign']
+    print("Warning: Loading sign model from scratch - slower!")
+    return YOLO(str(SIGN_MODEL))
+
+
+def sign_label(name):
+    """Class name of the model as shown to the user: 'kmh_50' -> '50 km/h', 'give_way' -> 'Give way'."""
+    unit, _, value = name.partition('_')
+    if unit in ('kmh', 'mph'):
+        return f"{value} {'km/h' if unit == 'kmh' else 'mph'}"
+    return name.replace('_', ' ').capitalize()
+
+
+def detect_signs(frame, model=None, confidence_threshold=0.4):
     """
-    Training code does not normalize to [0,1]!
-    Model was trained on 0-255 uint8 images.
-    
+    Find traffic signs and read them in one step.
+
     Args:
-        img: numpy array image (RGB, 0-255)
+        frame: BGR image of the sign camera
+        model: YOLO sign model (optional)
+        confidence_threshold: minimum confidence of a detection
     Returns:
-        Preprocessed image (48x48, 0-255 uint8)
+        list of dicts with 'bbox' (x1, y1, x2, y2), 'class' (e.g. 'kmh_50', 'stop'), 'label' (for display) and 'confidence'.
+        A sign that is too far away to read is 'speed_sign' or 'other_sign'.
     """
-    if img is None or img.size == 0:
-        raise ValueError("Input image is empty")
-        
-    hsv = cv.cvtColor(img, cv.COLOR_RGB2HSV)
-    hsv[:,:,2] = cv.equalizeHist(hsv[:,:,2])
-    img = cv.cvtColor(hsv, cv.COLOR_HSV2RGB)
-    img = cv.resize(img, IMG_SIZE)
-    return img.astype(np.uint8)
-
-class_descriptions = ["Unknown Class"] * 43
-for class_id, description in SIGN_CLASSES.items():
-    if 0 <= class_id < 43:
-        class_descriptions[class_id] = description
-
-def classify_sign_crop(sign_crop):
-    try:
-        img = preprocess_img(sign_crop)
-        img = np.expand_dims(img, axis=0)
-        img = img.astype(np.float32)
-
-        models_dict = get_models_dict()
-        if models_dict is not None and 'sign_classify' in models_dict:
-            classification_model = models_dict['sign_classify']
-        else:
-            classification_model = load_model(SIGN_CLASSIFY_MODEL_PATH)
-
-        pred = classification_model.predict(img, verbose=0)
-        class_idx = np.argmax(pred[0])
-        class_confidence = float(pred[0][class_idx])
-
-        if 0 <= class_idx < len(class_descriptions):
-            classification = class_descriptions[class_idx]
-        else:
-            classification = f"Class {class_idx}"
-
-        return {
-            'class': classification,
-            'confidence': class_confidence,
-            'class_index': int(class_idx)
-        }
-        
-    except Exception as e:
-        print(f"Error in classify_sign_crop: {e}")
-        import traceback
-        traceback.print_exc()
-        return {
-            'class': 'Classification Error',
-            'confidence': 0.0,
-            'class_index': -1
-        }
-
-def detect_classify_sign(frame, detection_model=None, classification_model=None):
-    if detection_model is None or classification_model is None:
-        models_dict = get_models_dict()
-    
-    if detection_model is None:
-        if models_dict is not None and 'sign_detect' in models_dict:
-            detection_model = models_dict['sign_detect']
-        else:
-            try:
-                detection_model = YOLO(SIGN_MODEL_PATH)
-                print(f"Warning: Loading sign detection model from scratch - slower!")
-            except Exception as e:
-                print(f"Error loading sign detection model: {e}")
-                return []
-    
-    if classification_model is None:
-        if models_dict is not None and 'sign_classify' in models_dict:
-            classification_model = models_dict['sign_classify']
-        else:
-            try:
-                classification_model = tf.keras.models.load_model(SIGN_CLASSIFY_MODEL_PATH)
-                print(f"Warning: Loading sign classification model from scratch - slower!")
-            except Exception as e:
-                print(f"Error loading sign classification model: {e}")
-                return []
-
-    results = detection_model(frame, conf=0.2)
-
+    model = get_model(model)
+    # agnostic_nms: a sign has one meaning, so keep only the most confident box even if two classes match
+    result = model.predict(frame, imgsz=IMG_SIZE, conf=confidence_threshold, agnostic_nms=True, verbose=False)[0]
     detections = []
-
-    for result in results:
-        boxes = result.boxes
-        for box in boxes:
-            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
-            
-            class_id = int(box.cls[0])
-            class_name = detection_model.names[class_id]
-            confidence = float(box.conf[0])
-            
-            x1, y1 = max(0, x1), max(0, y1)
-            x2, y2 = min(frame.shape[1], x2), min(frame.shape[0], y2)
-            
-            if x2 > x1 and y2 > y1:
-                sign_crop = frame[y1:y2, x1:x2]
-                
-                try:
-                    classification_result = classify_sign_crop(sign_crop)
-                    classification = classification_result['class']
-                    class_confidence = classification_result['confidence']
-                    class_idx = classification_result['class_index']
-                    
-                    if 0 <= class_idx < len(class_descriptions):
-                        classification = class_descriptions[class_idx]
-                    else:
-                        classification = f"Class {class_idx}"
-                        
-                    detections.append({
-                        'bbox': (x1, y1, x2, y2),
-                        'detection_class': class_name,
-                        'detection_confidence': confidence,
-                        'classification': classification,
-                        'classification_confidence': class_confidence
-                    })
-                    
-                except Exception as e:
-                    print(f"Error during classification: {e}")
-                    detections.append({
-                        'bbox': (x1, y1, x2, y2),
-                        'detection_class': class_name,
-                        'detection_confidence': confidence,
-                        'classification': "Classification failed",
-                        'classification_confidence': 0.0
-                    })
-            
+    for box in result.boxes:
+        name = model.names[int(box.cls[0])]
+        detections.append({
+            'bbox': tuple(box.xyxy[0].cpu().numpy().astype(int).tolist()),
+            'class': name,
+            'label': sign_label(name),
+            'confidence': float(box.conf[0]),
+        })
     return detections
 
-def sign_detection_only(frame, confidence_threshold=0.2):
-    """
-    Detect traffic signs only, without classification.
-    Returns bounding boxes and detection confidence.
-    
-    Args:
-        frame: Input image
-        confidence_threshold: Minimum confidence for detection
-        
-    Returns:
-        List of detections with bbox and detection_confidence
-    """
-    models_dict = get_models_dict()
-    
-    if models_dict is not None and 'sign_detect' in models_dict:
-        detection_model = models_dict['sign_detect']
-    else:
-        detection_model = YOLO(SIGN_MODEL_PATH)
-    
-    results = detection_model(frame, conf=confidence_threshold)
-    detections = []
-    
-    for result in results:
-        boxes = result.boxes
-        for box in boxes:
-            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
-            class_id = int(box.cls[0])
-            class_name = detection_model.names[class_id]
-            confidence = float(box.conf[0])
-            
-            x1, y1 = max(0, x1), max(0, y1)
-            x2, y2 = min(frame.shape[1], x2), min(frame.shape[0], y2)
-            
-            if x2 > x1 and y2 > y1:
-                detections.append({
-                    'bbox': (x1, y1, x2, y2),
-                    'detection_class': class_name,
-                    'detection_confidence': confidence
-                })
-    
-    return detections
 
-def sign_classification_only(frame, bboxes=None):
-    """
-    Classify traffic signs in given bounding boxes or full frame.
-    If bboxes not provided, performs detection then classification.
-    
-    Args:
-        frame: Input image
-        bboxes: Optional list of (x1, y1, x2, y2) to classify
-        
-    Returns:
-        List of classifications with bbox and classification_confidence
-    """
-    models_dict = get_models_dict()
-    
-    if models_dict is not None and 'sign_classify' in models_dict:
-        classification_model = models_dict['sign_classify']
-    else:
-        classification_model = load_model(SIGN_CLASSIFY_MODEL_PATH)
-    
-    # If no bboxes provided, detect first then classify
-    if bboxes is None:
-        detected = sign_detection_only(frame, confidence_threshold=0.2)
-        bboxes = [det['bbox'] for det in detected]
-    
-    classifications = []
-    
-    for bbox in bboxes:
-        x1, y1, x2, y2 = bbox
-        x1, y1 = max(0, x1), max(0, y1)
-        x2, y2 = min(frame.shape[1], x2), min(frame.shape[0], y2)
-        
-        if x2 > x1 and y2 > y1:
-            sign_crop = frame[y1:y2, x1:x2]
-            
-            try:
-                classification_result = classify_sign_crop(sign_crop)
-                classifications.append({
-                    'bbox': bbox,
-                    'classification': classification_result['class'],
-                    'classification_confidence': classification_result['confidence'],
-                    'class_index': classification_result['class_index']
-                })
-            except Exception as e:
-                print(f"Error during classification: {e}")
-                classifications.append({
-                    'bbox': bbox,
-                    'classification': 'Classification failed',
-                    'classification_confidence': 0.0,
-                    'class_index': -1
-                })
-    
-    return classifications
+def _pixel_to_ray(cam_cfg):
+    """Matrix that turns a pixel (u, v, 1) of a camera from config/sensors.yaml into a ray in the vehicle frame."""
+    w, h = cam_cfg['resolution']
+    f = h / 2.0 / math.tan(math.radians(cam_cfg['field_of_view_y']) / 2.0)
+    forward = np.array(cam_cfg['dir'], dtype=float)
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, [0.0, 0.0, 1.0])
+    right /= np.linalg.norm(right)
+    down = np.cross(forward, right)
+    return np.column_stack([right, down, forward]) @ np.array([[1 / f, 0, -w / 2 / f], [0, 1 / f, -h / 2 / f], [0, 0, 1]])
 
-def sign_detection_classification(frame, detection_model=None, classification_model=None):
-    """
-    Pure sign detection and classification.
-    """
-    return detect_classify_sign(frame, detection_model=detection_model, classification_model=classification_model)
+
+def camera_to_camera(src_cfg, dst_cfg):
+    """Homography from the pixels of one camera to another one at the same position (sign camera -> front camera)."""
+    return np.linalg.inv(_pixel_to_ray(dst_cfg)) @ _pixel_to_ray(src_cfg)
+
+
+def move_boxes(detections, homography):
+    """The same detections with their boxes in the pixels of the other camera."""
+    moved = []
+    for det in detections:
+        x1, y1, x2, y2 = det['bbox']
+        p = homography @ np.array([[x1, x2, x2, x1], [y1, y1, y2, y2], [1, 1, 1, 1]], dtype=float)
+        u, v = p[0] / p[2], p[1] / p[2]
+        moved.append({**det, 'bbox': tuple(int(round(c)) for c in (u.min(), v.min(), u.max(), v.max()))})
+    return moved

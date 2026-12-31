@@ -15,8 +15,6 @@ from beamngpy import BeamNGpy, Scenario, Vehicle
 from beamngpy.sensors import Camera, Lidar, Radar, GPS, AdvancedIMU
 
 from ultralytics import YOLO
-import tensorflow as tf
-from tensorflow.keras.models import load_model
 
 import torch
 import numpy as np
@@ -29,8 +27,7 @@ print("[Main] Loading local models...")
 local_models = {}
 local_models['vehicle'] = YOLO('models/object_detection/object_detection.pt')
 local_models['traffic_light'] = YOLO('models/traffic_light/traffic_light_detection.pt')
-local_models['sign_detect'] = YOLO('models/traffic_sign/traffic_sign_detection.pt')
-local_models['sign_classify'] = load_model('models/traffic_sign/traffic_sign_classification.h5')
+local_models['sign'] = YOLO('models/traffic_sign/traffic_sign.pt')  # finds and reads signs in one step
 
 # UFLD model is lazy-loaded in lane detection module (on first frame)
 
@@ -40,6 +37,7 @@ sys.modules['__main__'].MODELS = local_models
 from src.perception.object_detection.main import process_frame as object_process
 from src.perception.traffic_light_detection.main import process_frame as tl_process
 from src.perception.sign_detection.main import process_frame as sign_process
+from src.perception.sign_detection.detect_classify import camera_to_camera, move_boxes
 from src.perception.lane_detection.main import process_frame_ufld
 from src.perception.lane_detection.lane_fit import GroundCamera, LaneFitter, draw_lane_overlay
 
@@ -156,7 +154,7 @@ def sim_setup(map_name='italy', scenario_type='highway', vehicle_name='q8_andron
     gps_sensors = {}
     imus = {}
 
-    # Initialize cameras - support multiple cameras (camera_front, camera_left, camera_right, etc.)
+    # Initialize cameras - support multiple cameras (camera_front, camera_sign, camera_left, etc.)
     for sensor_key, sensor_cfg in sensors.items():
         if sensor_key.startswith('camera_') and sensor_cfg.get('enabled', False):
             try:
@@ -174,6 +172,7 @@ def sim_setup(map_name='italy', scenario_type='highway', vehicle_name='q8_andron
                     is_streaming=sensor_cfg.get('is_streaming', False),
                     is_render_colours=sensor_cfg.get('is_render_colours', True),
                     is_render_depth=sensor_cfg.get('is_render_depth', False),
+                    is_render_annotations=sensor_cfg.get('is_render_annotations', True),
                     is_visualised=sensor_cfg.get('is_visualised', False),
                 )
                 cameras[sensor_key] = camera
@@ -297,10 +296,12 @@ def sim_setup(map_name='italy', scenario_type='highway', vehicle_name='q8_andron
 
     # Return primary camera (camera_front) and primary GPS for backwards compatibility
     primary_camera = cameras.get('camera_front', next(iter(cameras.values())) if cameras else None)
+    sign_camera = cameras.get('camera_sign')  # zoomed camera of the sign model
     primary_gps = gps_sensors.get('gps_front', next(iter(gps_sensors.values())) if gps_sensors else None)
     primary_imu = imus.get('imu_1', next(iter(imus.values())) if imus else None)
 
-    return beamng, scenario, vehicle, primary_camera, lidar, radars, primary_gps, primary_imu, vehicle_model
+    return beamng, scenario, vehicle, primary_camera, sign_camera, lidar, radars, primary_gps, primary_imu, vehicle_model
+
 
 def get_vehicle_speed(vehicle):
     """
@@ -356,9 +357,7 @@ def draw_combined_detections(img, sign_detections, vehicle_detections, tl_detect
     # Draw Signs in blue
     for det in sign_detections:
         x1, y1, x2, y2 = det['bbox']
-        classification = det.get('classification', 'Sign')
-        conf = det.get('classification_confidence', 0.0)
-        label = f"{classification} {conf:.2f}"
+        label = f"{det['label']} {det['confidence']:.2f}"
         cv2.rectangle(result_img, (int(x1), int(y1)), (int(x2), int(y2)), (255, 0, 0), 2)
         cv2.putText(result_img, label, (int(x1), int(y1)-5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
 
@@ -407,31 +406,26 @@ def accel_to_pedals(accel, mpc_cfg):
         brake = accel / mpc_cfg['accel_min']
     return float(np.clip(throttle, 0.0, 1.0)), float(np.clip(brake, 0.0, 1.0))
 
+def drive_message(aeb_active, radar_result, lane_lost):
+    """What the drive view should say right now, as (message, alert). The most urgent one wins, None for a normal drive."""
+    if aeb_active:
+        distance = radar_result['distance']
+        where = f"\nObstacle in {distance:.0f} m" if distance is not None else ""
+        text = "Emergency braking" if radar_result['level'] == 'emergency' else "Braking"
+        return text + where, True
+    if lane_lost:
+        return "Lane lost", False
+    return None, False
+
+
 def main():
     """
     Main function to run the simulation.
     """
-    # bypass aggregator setup for now
-
-    # print("Initializing aggregator client")
-    # perception_client = PerceptionClient(
-    #     host='localhost',
-    #     service_ports={
-    #         'cv_lane_detection': 4777,
-    #         'object_detection': 5777,
-    #         'traffic_light_detection': 6777,
-    #         'sign_detection': 7777,
-    #         'sign_classification': 8777,
-    #     },
-    #     timeout=2.0,
-    #     auto_health_check=True
-    # )
-    # print("Aggregator ready\n")
-
 
     # Change map/scenario here: use map_name='west_coast_usa' or 'italy', scenario_type='highway' or 'city'
     # vehicle_name can be 'etk800' or 'q8_andronisk'
-    beamng, scenario, vehicle, camera, lidar, radars, gps, imu, vehicle_model = sim_setup(
+    beamng, scenario, vehicle, camera, sign_camera, lidar, radars, gps, imu, vehicle_model = sim_setup(
         map_name='italy', 
         scenario_type='highway', 
         vehicle_name='etk800'
@@ -511,10 +505,19 @@ def main():
     enable_lidar_processing = perception_flags.get('enable_lidar_processing', False)
     print(f"[Main] perception flags - ufld:{enable_ufld} obj:{enable_obj_det} tl:{enable_tl_det} sign:{enable_sign_det} lidar:{enable_lidar_processing}")
 
+    if enable_sign_det and sign_camera is None:
+        print("[Main] No camera_sign, sign detection is off")
+        enable_sign_det = False
+    if enable_sign_det:
+        # The sign camera sits at the same position as the front camera, this maps its pixels to the front image
+        sign_to_front = camera_to_camera(sensors_config[vehicle_model]['camera_sign'], sensors_config[vehicle_model]['camera_front'])
+    sign_threshold = perception_cfg['sign_detection']['confidence_threshold']
+
     # Foxglove is the main view. The server has to run in this process, messages do not cross over to another one.
     vis_cfg = beamng_cfg.get('visualization', {})
     show_opencv = vis_cfg.get('opencv_windows', False)
     bridge = FoxgloveBridge(port=vis_cfg.get('foxglove_port', 8765))
+    radar_x_m = -sensors_config[vehicle_model]['radar_front']['pos'][1]  # in front of the vehicle origin
     if vis_cfg.get('foxglove', True):
         bridge.start(sensors_config[vehicle_model], lane_camera)
 
@@ -544,6 +547,7 @@ def main():
     # Lane center in the ego frame: y(x) = c0 + c1 x + c2 x^2 + c3 x^3, x forward from the camera, y left, meters
     last_center_coeffs = None
     lane_lost_ticks = 0  # counted on lane detection frames
+    shown_speed_kph = 0.0  # of the last tick, for the acceleration in the visualization
     ufld_result = None
     lane_meas = None
     object_frame_skip = perception_flags.get('object_detection_frame_skip', 6)
@@ -626,7 +630,13 @@ def main():
 
                 if enable_sign_det and frame_count % sign_frame_skip == 0:
                     sign_start = time.perf_counter()
-                    sign_detections, _ = sign_process(img_bgr, confidence_threshold=0.45, draw_detections=False, detection_model=local_models.get('sign_detect'), classification_model=local_models.get('sign_classify'))
+                    sign_images = sign_camera.poll()
+                    if sign_images is not None and sign_images.get('colour') is not None:
+                        sign_bgr = cv2.cvtColor(np.array(sign_images['colour'], dtype=np.uint8)[:, :, :3], cv2.COLOR_RGB2BGR)
+                        found, _ = sign_process(sign_bgr, confidence_threshold=sign_threshold, draw_detections=False, model=local_models.get('sign'))
+                        sign_detections = move_boxes(found, sign_to_front)  # shown on the front camera image
+                        if found:
+                            print(f"[SIGN] {', '.join(d['label'] + ' ' + format(d['confidence'], '.2f') for d in found)}")
                     print(f"[TIMING] sign detection: {(time.perf_counter()-sign_start)*1000:.1f}ms")
                 elif not enable_sign_det:
                     sign_detections = []
@@ -746,7 +756,8 @@ def main():
                 throttle = float(np.clip(throttle, 0.0, 0.3))
             
             # AEB has the last word on the pedals, steering stays with the lateral controller
-            if aeb_enabled and radar_result is not None and radar_result['brake'] > 0.0:
+            aeb_active = aeb_enabled and radar_result is not None and radar_result['brake'] > 0.0
+            if aeb_active:
                 print(f"[AEB] {radar_result['level'].upper()} BRAKING: Distance {radar_result['distance']}, TTC {radar_result['ttc']:.2f}s")
                 throttle = 0.0
                 brake = max(brake, radar_result['brake'])
@@ -822,8 +833,7 @@ def main():
                     {'bbox': d['bbox'], 'class': d['class'], 'confidence': d['confidence'], 'type': 'vehicle'}
                     for d in object_detections
                 ] + [
-                    {'bbox': d['bbox'], 'class': d.get('classification', 'Sign'),
-                     'confidence': d.get('classification_confidence', 0.0), 'type': 'sign'}
+                    {'bbox': d['bbox'], 'class': d['label'], 'confidence': d['confidence'], 'type': 'sign'}
                     for d in sign_detections
                 ] + [
                     {'bbox': d['bbox'], 'class': d.get('class', 'Traffic Light'),
@@ -831,11 +841,22 @@ def main():
                     for d in traffic_light_detections
                 ]
 
+                # The MPC config also holds the steering geometry when the PID drives
+                geometry = control_cfg['mpc']
+                wheel_angle = steering * geometry['max_steer_rad'] / geometry['steering_sign']
+                stop_at_m = None
+                if aeb_active and radar_result['distance'] is not None:
+                    stop_at_m = radar_result['distance'] + radar_x_m
+                message, alert = drive_message(aeb_active, radar_result, lane_lost_ticks > 1)
+                set_speed = target_speed_kph if speed_control_mode in ('cruise', 'adaptive') else None
+
                 if car_pos is not None and direction is not None:
-                    bridge.send_ego(timestamp_ns, car_pos, direction, vehicle.state.get('up', (0.0, 0.0, 1.0)))
-                bridge.send_vehicle_control(timestamp_ns, speed_kph, steering, throttle, brake)
+                    bridge.send_ego(timestamp_ns, car_pos, direction, vehicle.state.get('up', (0.0, 0.0, 1.0)), wheel_angle)
+                bridge.send_vehicle_control(timestamp_ns, speed_kph, steering, throttle, brake, set_speed or 0.0)
+                bridge.send_hud(timestamp_ns, speed_kph, set_speed, message, alert)
                 bridge.send_lanes(timestamp_ns, lane_lines)
-                bridge.send_path(timestamp_ns, path)
+                bridge.send_path(path, brake, (speed_kph - shown_speed_kph) / 3.6 / SIM_DT, stop_at_m)
+                shown_speed_kph = speed_kph
                 if filtered_points is not None and len(filtered_points) > 0:
                     bridge.send_lidar(timestamp_ns, filtered_points)
                 bridge.send_camera_image(timestamp_ns, img_bgr)

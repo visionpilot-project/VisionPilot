@@ -12,7 +12,7 @@ flowchart TD
     subgraph SIM["Simulation Environment (BeamNG.tech)"]
         direction LR
         BNG["BeamNGpy Engine<br/>Scenario & Vehicle Physics"]:::sim
-        SENS["Sensors<br/>Camera (Front) · Radar (Front + Rear L/R)<br/>LiDAR · GPS · IMU"]:::sim
+        SENS["Sensors<br/>Camera (Front + Zoomed Sign) · Radar (Front + Rear L/R)<br/>LiDAR · GPS · IMU"]:::sim
     end
 
     ORCH["Central Orchestrator<br/>simulation/beamng.py<br/>Sequential Loop · Model Loader · Frame-Skip"]:::core
@@ -22,7 +22,7 @@ flowchart TD
         LANE["Lane Detection<br/>UFLDv2 Only + Ground-Plane Lane Fit<br/>Plausibility Gate"]:::active
         OBJ["Object Detection<br/>YOLO (Vehicles / Pedestrians)"]:::active
         TL["Traffic Light Detection<br/>Single-Stage YOLO"]:::active
-        SIGN["Traffic Sign Pipeline<br/>YOLO Detect → Keras .h5 Classify"]:::active
+        SIGN["Traffic Sign Pipeline<br/>YOLO26s Detect + Classify"]:::active
     end
 
     subgraph FUSION["Sensor Fusion (src/sensor_fusion)"]

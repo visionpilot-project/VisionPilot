@@ -16,7 +16,9 @@ This document outlines the current limitations of VisionPilot, including environ
 
 - **Single Vehicle (ETK800)**: The lane model was only trained with the ETK800's front camera, and the ground-plane projection depends on the camera height and pitch in `config/sensors.yaml`. Other vehicles and camera heights have not been tested with it.
 
-- **Single Camera**: VisionPilot currently only uses a single front-facing camera. More cameras are not needed unless we pivot to end-to-end (Tesla-style).
+- **Traffic Signs**: The sign model was trained and tested on the Italy map only, with the ETK800's `camera_sign`. US signs (mph) are not trained yet. It looks at single frames, so an occasional wrong reading is possible.
+
+- **Forward View Only**: VisionPilot only looks ahead, with the front camera and a zoomed camera for traffic signs. More cameras are not needed unless we pivot to end-to-end (Tesla-style).
 
 ## Speed & Control Boundaries
 

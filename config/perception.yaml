@@ -20,13 +20,13 @@ perception:
       lane_width_alpha: 0.2 # smoothing of the remembered lane width
 
   sign_detection:
-    confidence_treshold: 0.45
+    confidence_threshold: 0.7
 
   traffic_light_detection:
-    confidence_threshold: 0.2
+    confidence_threshold: 0.6
 
   object_detection:
-    confidence_treshold: 0.4
+    confidence_treshold: 0.6
 
   radar:
     radar_filtering:

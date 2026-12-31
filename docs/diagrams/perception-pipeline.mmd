@@ -6,6 +6,7 @@ flowchart LR
     classDef out fill:#f1f5f9,stroke:#64748b,stroke-width:1.2px,color:#1e293b
 
     CAM["Front Camera Frame<br/>RGB / BGR (camera.poll)"]:::input
+    SIGNCAM["Sign Camera Frame<br/>1920x640, 3x Zoom"]:::input
 
     subgraph LANE_PIPE["UFLDv2-Only Lane Pipeline (src/perception/lane_detection)"]
         direction TB
@@ -27,11 +28,8 @@ flowchart LR
         YOLO_TL["YOLO Detect + Classify<br/>traffic_light_detection.pt<br/>conf ≥ 0.20"]:::dl
     end
 
-    subgraph SIGN_PIPE["Traffic Sign (Two-Stage)"]
-        direction LR
-        YOLO_SIGN["Stage 1: YOLO Detect<br/>traffic_sign_detection.pt<br/>conf ≥ 0.45"]:::dl
-        CNN_SIGN["Stage 2: Keras CNN<br/>traffic_sign_classification.h5<br/>Crop ROI → Sign Class"]:::dl
-        YOLO_SIGN -->|"Cropped Sign BBox"| CNN_SIGN
+    subgraph SIGN_PIPE["Traffic Sign (Single-Stage)"]
+        YOLO_SIGN["YOLO26s Detect + Classify<br/>traffic_sign.pt<br/>(Fine-Tuned on BeamNG)<br/>conf ≥ 0.40"]:::dl
     end
 
     OUT_LANE["Lane State → MPC / PID"]:::out
@@ -40,9 +38,9 @@ flowchart LR
     CAM --> UFLD
     CAM --> YOLO_OBJ
     CAM --> YOLO_TL
-    CAM --> YOLO_SIGN
+    SIGNCAM --> YOLO_SIGN
 
     GATE --> OUT_LANE
     YOLO_OBJ --> OUT_DET
     YOLO_TL --> OUT_DET
-    CNN_SIGN --> OUT_DET
+    YOLO_SIGN --> OUT_DET

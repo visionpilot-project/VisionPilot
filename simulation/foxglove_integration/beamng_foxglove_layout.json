@@ -54,6 +54,18 @@
         },
         "frame:lidar_top": {
           "visible": false
+        },
+        "frame:wheel_front_left": {
+          "visible": false
+        },
+        "frame:wheel_front_right": {
+          "visible": false
+        },
+        "frame:wheel_rear_left": {
+          "visible": false
+        },
+        "frame:wheel_rear_right": {
+          "visible": false
         }
       },
       "topics": {
@@ -68,6 +80,9 @@
         },
         "/lidar": {
           "visible": false
+        },
+        "/hud": {
+          "visible": true
         }
       },
       "layers": {
@@ -161,6 +176,18 @@
         },
         "frame:lidar_top": {
           "visible": false
+        },
+        "frame:wheel_front_left": {
+          "visible": false
+        },
+        "frame:wheel_front_right": {
+          "visible": false
+        },
+        "frame:wheel_rear_left": {
+          "visible": false
+        },
+        "frame:wheel_rear_right": {
+          "visible": false
         }
       },
       "topics": {
@@ -180,6 +207,9 @@
           "colorMap": "turbo",
           "pointSize": 2.5,
           "decayTime": 0
+        },
+        "/hud": {
+          "visible": false
         }
       },
       "layers": {

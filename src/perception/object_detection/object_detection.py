@@ -3,7 +3,6 @@ import numpy as np
 import os
 import pandas as pd
 from ultralytics import YOLO
-import tensorflow as tf
 import sys
 from config.config import OBJECT_DETECTION_MODEL
 

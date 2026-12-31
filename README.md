@@ -15,10 +15,10 @@
 
 ## Overview
 
-A modular Python project for autonomous driving research and prototyping, built on the BeamNG.tech simulator. VisionPilot uses deep learning for perception (UFLDv2, YOLO, CNN) and Model Predictive Control for driving:
+A modular Python project for autonomous driving research and prototyping, built on the BeamNG.tech simulator. VisionPilot uses deep learning for perception (UFLDv2, YOLO) and Model Predictive Control for driving:
 
 - **Lane Detection**: UFLDv2 fine-tuned on BeamNG footage (about 2-3x lower lane error than the stock weights, see [UFLDv2 Fine-Tuning](#ufldv2-fine-tuning-on-beamng)), lane points projected to the ground plane and fitted in metric vehicle coordinates
-- **Traffic Sign**: Classification & Detection (display only, not yet used for decisions)
+- **Traffic Sign**: Detection & classification in one step with a new YOLO26s model, fine-tuned on BeamNG footage. It sees the road through its own zoomed camera and reads speed limits from about 50 m (display only, not yet used for decisions)
 - **Traffic Lights**: Classification & Detection (display only)
 - **Multi-Class Object Detection**: Vehicles, pedestrians, cyclists and more (display only)
 - **Radar**: Front radar for emergency braking and cruise control (being reworked)
@@ -106,9 +106,9 @@ python -m pip install -r requirements.txt
 
 ### 4. Download Pretrained Models
 
-Download the pretrained models for object detection, traffic light detection, traffic sign detection, and classification from the **[VisionPilot v0.2.0-alpha Release](https://github.com/visionpilot-project/VisionPilot/releases/tag/v0.2.0-alpha)**. Extract the downloaded model package into the `models` root folder with the following structure:
+Download the pretrained models for object detection, traffic light detection, and traffic sign detection from the **[VisionPilot v0.2.2 Release](https://github.com/visionpilot-project/VisionPilot/releases/tag/v0.2.2)**. Extract the zip into the repository root (it already contains the `models` folder), so you end up with this structure:
 
-> **Note:** Pretrained models are provided with the **v0.2.0-alpha release**, including the BeamNG fine-tuned and the stock UFLDv2 lane weights. Download the `visionpilot-v0.2.0-models.zip` package from the release assets and extract its contents into the `models` folder.
+> **Note:** Pretrained models are provided with the **v0.2.2 release**, including the BeamNG fine-tuned and the stock UFLDv2 lane weights. Download the `visionpilot-v0.2.2-models.zip` package from the release assets and extract it into the repository root, not into `models`.
 
 ```text
 models/
@@ -117,8 +117,7 @@ models/
 ├── traffic_light/
 │   └── traffic_light_detection.pt
 ├── traffic_sign/
-│   ├── traffic_sign_detection.pt
-│   └── traffic_sign_classification.h5
+│   └── traffic_sign.pt            # fine-tuned on BeamNG, detects and classifies
 └── ufld/
     ├── ufld_beamng_res18.pth      # fine-tuned on BeamNG (used by default)
     └── ufld_culane_res18.pth      # stock CULane weights (baseline)
@@ -132,8 +131,7 @@ print("[Main] Loading local models...")
 local_models = {}
 local_models['vehicle'] = YOLO('models/object_detection/object_detection.pt')
 local_models['traffic_light'] = YOLO('models/traffic_light/traffic_light_detection.pt')
-local_models['sign_detect'] = YOLO('models/traffic_sign/traffic_sign_detection.pt')
-local_models['sign_classify'] = load_model('models/traffic_sign/traffic_sign_classification.h5')
+local_models['sign'] = YOLO('models/traffic_sign/traffic_sign.pt')
 ```
 
 Update these paths if your model structure differs from the default.
@@ -212,16 +210,16 @@ Watch the Emergency Braking System (AEB) in action with real-time radar filterin
 
 ### Sign & Traffic Light Detection
 
+**Sign Detection & Classification:** one fine-tuned YOLO26s finds and reads the signs. It replaces the old YOLO + CNN and is about 3x faster (22 ms instead of 75 ms per image on an RTX 3070). Top: the zoomed sign camera, bottom: the front camera.
+
+<img src="media/demo_gifs/sign_detection_new.gif" alt="Traffic sign detection demo: zoomed sign camera on top, front camera below" width="800" height="450" />
+
+**Extended Demo:** [Watch the full video here](https://youtu.be/RkpHwuBt3Wk)
+
+**Previous version (YOLO + CNN):** [Watch the video](https://youtu.be/ujGkQJ2BqV0)
+
 <details>
-<summary>Sign detection and traffic light detection demos</summary>
-
-**Sign Detection & Classification:** real-time traffic sign detection and classification.
-
-<img src="media/demo_gifs/sign_demo.gif" alt="Sign Detection and Vehicle/Pedestrian Detection Demo" width="600" height="337" />
-
-**Extended Demo:** [Watch the full video here](https://youtu.be/ujGkQJ2BqV0)
-
-> VisionPilot does not yet support multi-camera. This is for demonstration purposes only.
+<summary>Traffic light detection demo</summary>
 
 **Traffic Light Detection & Classification:** real-time traffic light detection and classification.
 
@@ -237,6 +235,8 @@ Watch the Emergency Braking System (AEB) in action with real-time radar filterin
 
 The live view of the drive: the ego car on the road with the painted lanes and the planned path, the LiDAR point cloud, and the camera image with 2D detections. The viewer is [Lichtblick](https://github.com/lichtblick-suite/lichtblick/releases), the open-source fork of Foxglove that needs no account.
 
+The road view also shows the current and target speed and messages such as emergency braking. When the car brakes, the path gets shorter and arrows run along it towards the car. This was only "slightly" inspired by Tesla's visualizations.
+
 1. Start the simulation. It serves the data itself on `ws://localhost:8765`.
 2. In Lichtblick, choose **Open connection**, then **Foxglove WebSocket**, and enter that address.
 3. In the **Layouts** tab, choose **Import from file** and pick [beamng_foxglove_layout.json](simulation/foxglove_integration/beamng_foxglove_layout.json).
@@ -245,11 +245,13 @@ Foxglove itself uses the same protocol and layout format.
 
 The path is solid as far as the MPC has planned and fades out along the detected lane center after that. The old OpenCV windows are off by default (`visualization.opencv_windows` in [beamng.yaml](config/beamng.yaml)).
 
-The recording below shows the previous version of the view:
+<img src="media/demo_gifs/lichtblick_demo.gif" alt="Lichtblick visualization demo: drive view, camera with detected signs, LiDAR point cloud and controls" width="800" height="412" />
 
-<img src="media/demo_gifs/foxglove.gif" alt="Foxglove Visualization Demo" width="600" height="337" />
+> The recording is sped up. The emergency braking in it had no real obstacle, it only shows how the view reacts.
 
-**Extended Demo:** [Watch the full video here](https://www.youtube.com/watch?v=4HJDvL2Q6AY)
+**Extended Demo:** [Watch the full video here](https://youtu.be/4yI0HifKh84)
+
+**Previous version of the view:** [Watch the video](https://www.youtube.com/watch?v=4HJDvL2Q6AY)
 
 ---
 
@@ -349,7 +351,8 @@ The vehicle is equipped with a comprehensive multi-sensor suite for autonomous p
 
 | Sensor                      | Specification                                        | Purpose                                                         |
 | --------------------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
-| **Front Camera**            | 1920x1080 @ 50Hz, 70° FOV, Depth enabled             | Lane detection, traffic signs, traffic lights, object detection |
+| **Front Camera**            | 1920x1080 @ 50Hz, 70° FOV, Depth enabled             | Lane detection, traffic lights, object detection |
+| **Sign Camera**             | 1920x640, 3x zoom (15.7° FOV)                        | Traffic signs |
 | **LiDAR (Top)**             | 80 vertical lines, 360° horizontal, 120m range, 20Hz | Obstacle detection, 3D scene understanding                      |
 | **Front Radar**             | 200m range, 128×64 bins, 50Hz                        | Collision avoidance, adaptive cruise control                    |
 | **Rear Left & Right Radar** | 30m range, 64×32 bins, 50Hz                          | Blindspot monitoring, rear object detection                     |
@@ -383,11 +386,11 @@ The vehicle is equipped with a comprehensive multi-sensor suite for autonomous p
 
 ### Perception
 
-- [ ] 2D Object & Scene Detection
-  - [x] Sign classification & Detection (CNN / YOLO)
-  - [x] Traffic light classification & Detection (CNN / YOLO)
+- [x] 2D Object & Scene Detection
+  - [x] Sign classification & Detection (YOLO26s, fine-tuned on BeamNG)
+  - [x] Traffic light classification & Detection (YOLO)
   - [x] Multi-class object detection (Cars, Trucks, Buses, Pedestrians, Cyclists)
-  - [ ] Road Marking Detection (Arrows, Crosswalks, Stop Lines)
+  - [ ] ~~Road Marking Detection (Arrows, Crosswalks, Stop Lines)~~
 
 - [ ] 3D Perception & Spatial Estimation
   - [ ] Speed Estimation using detection from camera and lidar
@@ -399,7 +402,7 @@ The vehicle is equipped with a comprehensive multi-sensor suite for autonomous p
   - [x] Ultra Fast Lane Detection (UFLDv2) integration
   - [x] ~~Traditional CV lane detection and UFLD/CV pixel voting~~ (removed in favor of UFLDv2-only)
   - [x] 🔥 Project UFLD lane points to the ground plane and fit the lane center polynomial
-  - [ ] 🔥 Lane-state Kalman filter (replaces ad-hoc plausibility gates)
+  - [ ] 🔥 Lane-state Kalman filter
   - [x] Fine-tune UFLDv2 on BeamNG footage (auto-labelled from the road network, Italy + West Coast USA)
   - [ ] Fine-tune follow-ups: more maps (Utah, East Coast USA), more vehicles and camera heights, more scenarios on the current maps, forks / merges / sharper curves, outer lane lines in tunnels, a confidence-based fallback
 
@@ -423,17 +426,18 @@ The vehicle is equipped with a comprehensive multi-sensor suite for autonomous p
 - [x] Low Level Motion Control
   - [x] Vehicle Control integration (Throttle, Steering, Braking)
   - [x] Integrate PIDF controller for steering and speed control
-  - [x] ⭐ Model Predictive Control (MPC) for more advanced control strategies
+  - [x] Model Predictive Control (MPC) for more advanced control strategies
 
 - [ ] Safety & Driving Assist
-  - [ ] ⭐ Adaptive Cruise Control (ACC) (being reworked to feed the MPC target speed)
+  - [ ] Adaptive Cruise Control (ACC)
     - [x] Cruise Control (CC)
-  - [ ] ⭐ Automatic Emergency Braking (AEB) (being reworked as an independent safety supervisor)
+  - [x] Automatic Emergency Braking (AEB)
   - [ ] 🔥 Blind Spot Monitoring (BSD)
   - [x] Dynamic Target Speed
   - [x] Curve Speed Optimization
   
 - [ ] Tactical & Behavior Planning
+  - [ ] Speed Limit Enforcement
   - [ ] Behavior Tree Architecture (Stop, Yield, Lane Change, Overtake)
   - [ ] Traffic Rule Enforcement (Stop at red lights, stop signs, yield signs)
   - [ ] 🔥 Lane Change Logic (Check Blindspot, Signal, Execute)
@@ -458,7 +462,7 @@ The vehicle is equipped with a comprehensive multi-sensor suite for autonomous p
 
 ### Visualization & Logging
 
-- [x] ⭐ Full Foxglove visualization integration
+- [x] Full Lichtblick/Foxglove visualization integration
 - [x] Modular YAML configuration system
 - [x] Real-time drive logging and telemetry
 
