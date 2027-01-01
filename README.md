@@ -5,9 +5,9 @@
 # VisionPilot: Autonomous Driving Simulation, Computer Vision & Real-Time Perception (BeamNG.tech)
 
 <p align="center">
-  <img src="media/demo_gifs/combined_demos_finetune.gif" alt="VisionPilot demo: fine-tuned UFLDv2 lane detection, Foxglove telemetry, traffic sign/light/object detection and radar AEB" width="640" />
+  <img src="media/demo_gifs/combined_demos_v0.2.2.gif" alt="VisionPilot demo: fine-tuned UFLDv2 lane detection, Lichtblick live view, traffic sign detection and radar AEB" width="830" />
   <br />
-  <sub>Top left: fine-tuned UFLDv2 lane detection (day, night, tunnel) · Top right: Foxglove telemetry · Bottom left: traffic sign, light and object detection · Bottom right: radar AEB</sub>
+  <sub>Top left: fine-tuned UFLDv2 lane detection (day, night, tunnel) · Top right: Lichtblick live view · Bottom left: traffic sign detection (zoomed sign camera) · Bottom right: radar AEB</sub>
   <br />
   <br/>
   <a href="https://github.com/visionpilot-project/VisionPilot/releases/tag/v0.2.0-alpha">v0.2.0-alpha released</a>: fine-tuned UFLDv2 lane model and MPC control
@@ -202,7 +202,7 @@ UFLDv2 lane detection with MPC steering, using the model [fine-tuned on BeamNG](
 
 Watch the Emergency Braking System (AEB) in action with real-time radar filtering and collision avoidance:
 
-<img src="media/demo_gifs/aeb_gif.gif" alt="AEB Demo" width="600" height="337" />
+<img src="media/demo_gifs/aeb_braking.gif" alt="AEB demo: the car brakes from about 100 to 48 km/h behind slower traffic" width="800" height="450" />
 
 **Extended Demo:** [Watch the full video here](https://www.youtube.com/watch?v=Z8Y2-MpmrRg)
 
