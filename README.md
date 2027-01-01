@@ -10,7 +10,7 @@
   <sub>Top left: fine-tuned UFLDv2 lane detection (day, night, tunnel) · Top right: Lichtblick live view · Bottom left: traffic sign detection (zoomed sign camera) · Bottom right: radar AEB</sub>
   <br />
   <br/>
-  <a href="https://github.com/visionpilot-project/VisionPilot/releases/tag/v0.2.0-alpha">v0.2.0-alpha released</a>: fine-tuned UFLDv2 lane model and MPC control
+  <a href="https://github.com/visionpilot-project/VisionPilot/releases/tag/v0.2.2">v0.2.2 released</a>: fine-tuned UFLDv2 lane model and MPC control
 </p>
 
 ## Overview

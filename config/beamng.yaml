@@ -19,7 +19,7 @@ perception:
 visualization:
   foxglove: true # live view, open ws://localhost:<foxglove_port> in Lichtblick or Foxglove
   foxglove_port: 8765
-  opencv_windows: false # old debug windows
+  opencv_windows: true # old debug windows
 
 vehicles:
   etk800:
